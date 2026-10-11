@@ -194,6 +194,28 @@ List Items With Predicate
     RequestsLibrary.Status Should Be    200    ${response}
     RETURN              ${response.json()}
 
+Count Items With Predicate
+    [Documentation]     Count items that matches simple predicate (key OP value)
+    [Arguments]         ${backend}      ${entity}   ${key}  ${value}    ${op}==
+    ${result}           List Items With Predicate    ${backend}    ${entity}    ${key}    ${value}    ${op}
+    RETURN              ${result}[total_count]
+
+Execute Transaction Template
+    [Documentation]     Execute transaction template from server configuration and check response status
+    [Arguments]         ${backend}    ${name}    ${vars}    ${status}=200
+    ${uri}              String.Format String    /{}/_transaction/{}    ${backend}    ${name}
+    ${response}         REST Post    ${uri}    ${vars}
+    RequestsLibrary.Status Should Be    ${status}    ${response}
+    RETURN              ${response}
+
+Execute Transaction
+    [Documentation]     Execute arbitrary transaction defined by caller and check response status
+    [Arguments]         ${backend}    ${tx}    ${status}=200
+    ${uri}              String.Format String    /{}/_transaction    ${backend}
+    ${response}         REST Post    ${uri}    ${tx}
+    RequestsLibrary.Status Should Be    ${status}    ${response}
+    RETURN              ${response}
+
 List Simple
     [Documentation]     List items without further restrictions
     [Arguments]         ${backend}      ${entity}

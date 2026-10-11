@@ -69,6 +69,68 @@ paths:
       operationId: listEntities
       tags:
         - entity
+  /{backend}/_transaction:
+    post:
+      summary: Execute transaction
+      operationId: doTransaction
+      description: |
+        Execute a transaction specified in request body.
+        All operations are applied atomically - either all of them succeed, or none of them has any effect.
+        Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+      parameters:
+        - $ref: "#/components/parameters/backend"
+      requestBody:
+        description: Whole transaction definition, including variables
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionTemplate'
+      responses:
+        '200':
+          description: Transaction completed successfully
+        '400':
+          description: Transaction definition is invalid. Nothing was sent to the database.
+        '405':
+          description: Arbitrary transactions are not enabled for the backend
+        '409':
+          description: Transaction violated database constraint and was rolled back
+  /{backend}/_transaction/{name}:
+    post:
+      summary: Execute transaction from template
+      operationId: doTransactionFromTemplate
+      description: |
+        Execute a transaction defined in server configuration and referred by name.
+        All operations are applied atomically - either all of them succeed, or none of them has any effect.
+        Requires "tx" to be enabled on backend.
+      parameters:
+        - $ref: "#/components/parameters/backend"
+        - name: name
+          description: Name of transaction template within the configuration
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        description: |
+          Template variables as key-value dictionary.
+          Only variables declared in template can be provided.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UntypedDto'
+      responses:
+        '200':
+          description: Transaction completed successfully
+        '400':
+          description: |
+            Variables are invalid (undeclared variable, missing required variable) or template could not be rendered.
+            Nothing was sent to the database.
+        '404':
+          description: Transaction template with given name is not configured
+        '405':
+          description: Transactions are not enabled for the backend
+        '409':
+          description: Transaction violated database constraint and was rolled back
   /{backend}/_query/{name}:
     get:
       summary: Execute named query and return the result set
@@ -535,6 +597,16 @@ components:
           type: array
           items:
             type: string
+        tx_arbitrary:
+          description: |-
+            Flag to enable execution of arbitrary transactions from caller.
+            Requires "tx" to be enabled as well. Disabled by default.
+          type: boolean
+        tx:
+          description: |-
+            Flag to enable transaction templates.
+            Disabled by default.
+          type: boolean
       required:
         - dsn
     ClientProfileSpec:
@@ -579,6 +651,10 @@ components:
         active_client_profile:
           description: Name of active client profile
           type: string
+        transaction_templates:
+          description: Dictionary of transaction templates
+          additionalProperties:
+            $ref: '#/components/schemas/TransactionTemplate'
       required:
         - backends
         - server
@@ -600,3 +676,58 @@ components:
           type: string
       required:
         - url
+    TransactionTemplate:
+      properties:
+        vars:
+          description: |-
+            Variables dictionary. Each variable referenced in operations must be declared here.
+            Value is default value of variable. Variable with null or empty object ({}) value has no default,
+            so caller must provide it. Caller can't provide variables that are not declared.
+          additionalProperties: true
+        operations:
+          description: Sequence of operations to perform within the transaction in the order of declaration
+          minItems: 1
+          type: array
+          items:
+            $ref: '#/components/schemas/TransactionOperation'
+      required:
+        - operations
+    TransactionOperationType:
+      description: |-
+        Type of operation within the transaction.
+        CREATE - insert "object" as new entity instance
+        UPDATE - set properties from "object" on all entity instances matching "filter"
+        DELETE - delete all entity instances matching "filter"
+      enum:
+        - UPDATE
+        - DELETE
+        - CREATE
+      type: string
+    TransactionOperation:
+      additionalProperties: false
+      description: Specification of operation within the transaction
+      properties:
+        entity:
+          type: string
+          description: |-
+            Name of entity to act on.
+            May contain go template
+        filter:
+          type: object
+          description: |-
+            Filter expression object.
+            Each map keys and leaf property of string type are checked for go template and rendered.
+            Values are always sent to database as bound parameters.
+          additionalProperties: true
+        type:
+          $ref: '#/components/schemas/TransactionOperationType'
+        object:
+          type: object
+          description: |-
+            Object to insert or update.
+            Each map keys and leaf property of string type are checked for go template and rendered.
+            Template consisting of single variable reference (e.g. "{{ .id }}") preserves type of variable value.
+          additionalProperties: true
+      required:
+        - entity
+        - type

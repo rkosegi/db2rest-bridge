@@ -23,3 +23,46 @@ backends:
   demo:
     max_open_connections: 4
     dsn: "demo:demo@tcp(db)/demo?parseTime=true"
+    create: true
+    update: true
+    delete: true
+    # enable execution of transaction templates (POST /demo/_transaction/<name>)
+    tx: true
+    # uncomment to allow callers to submit their own transactions (POST /demo/_transaction)
+    # tx_arbitrary: true
+transaction_templates:
+  update_salary:
+    vars:
+      # {} (or null) means variable has no default value, so caller must provide it
+      id: {}
+      salary: {}
+      department: unassigned
+    operations:
+      - entity: employee
+        type: UPDATE
+        object:
+          salary: '{{ .salary }}'
+          department: '{{ .department }}'
+        filter:
+          simple:
+            name: id
+            op: '='
+            val: '{{ .id }}'
+  delete_country_with_cities:
+    vars:
+      id: {}
+    operations:
+      - type: DELETE
+        entity: city
+        filter:
+          simple:
+            name: country_id
+            op: '='
+            val: '{{ .id }}'
+      - type: DELETE
+        entity: country
+        filter:
+          simple:
+            name: id
+            op: '='
+            val: '{{ .id }}'

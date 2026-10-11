@@ -17,14 +17,21 @@ limitations under the License.
 package server
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"slices"
 
 	"github.com/rkosegi/db2rest-bridge/pkg/api"
 	"github.com/rkosegi/db2rest-bridge/pkg/crud"
 	"github.com/rkosegi/db2rest-bridge/pkg/query"
+	"github.com/rkosegi/db2rest-bridge/pkg/types"
+	"github.com/rkosegi/go-http-commons/body"
 	"github.com/rkosegi/yaml-toolkit/dom"
 	"github.com/rkosegi/yaml-toolkit/fluent"
 	"github.com/samber/lo"
@@ -255,3 +262,193 @@ func (rs *restServer) Mutate(w http.ResponseWriter, r *http.Request, backend api
 		writer.WriteHeader(http.StatusNoContent)
 	})
 }
+
+// DoTransaction executes transaction defined by caller in request body.
+// This requires both "tx" and "tx_arbitrary" to be enabled on backend.
+func (rs *restServer) DoTransaction(w http.ResponseWriter, r *http.Request, backend api.Backend) {
+	rs.handleBackend(w, r, backend, func(c crud.Interface, writer http.ResponseWriter, request *http.Request) {
+		if !rs.cfg.Backends[backend].TxArbitraryAllowed() {
+			out.SendWithStatus(writer, errArbitraryTxNotAllowed, http.StatusMethodNotAllowed)
+			return
+		}
+		tt, err := body.ConsumeAs[api.TransactionTemplate](request)
+		if err != nil {
+			out.SendWithStatus(writer, err, http.StatusBadRequest)
+			return
+		}
+		rs.l.DebugContext(request.Context(), "executing arbitrary transaction", "backend", backend)
+		if err = rs.executeTx(request.Context(), c, *tt, nil); err != nil {
+			out.SendWithStatus(writer, err, http.StatusInternalServerError)
+			return
+		}
+		writer.WriteHeader(http.StatusOK)
+	})
+}
+
+// DoTransactionFromTemplate executes transaction template from server configuration,
+// using variables from request body. This requires "tx" to be enabled on backend.
+func (rs *restServer) DoTransactionFromTemplate(w http.ResponseWriter, r *http.Request, backend api.Backend, name string) {
+	rs.handleBackend(w, r, backend, func(c crud.Interface, writer http.ResponseWriter, request *http.Request) {
+		if !rs.cfg.Backends[backend].TxAllowed() {
+			out.SendWithStatus(writer, errTxNotAllowed, http.StatusMethodNotAllowed)
+			return
+		}
+		tt, ok := (*rs.cfg.TransactionTemplates)[name]
+		if !ok {
+			out.SendWithStatus(writer, types.NewErrorWithStatus("no such transaction template: "+name,
+				http.StatusNotFound), http.StatusNotFound)
+			return
+		}
+		var vars api.UntypedDto
+		// empty body is fine, template might not need any variable
+		if err := json.NewDecoder(request.Body).Decode(&vars); err != nil && !errors.Is(err, io.EOF) {
+			out.SendWithStatus(writer, err, http.StatusBadRequest)
+			return
+		}
+		rs.l.DebugContext(request.Context(), "executing transaction", "backend", backend, "template", name)
+		if err := rs.executeTx(request.Context(), c, tt, vars); err != nil {
+			out.SendWithStatus(writer, err, http.StatusInternalServerError)
+			return
+		}
+		writer.WriteHeader(http.StatusOK)
+	})
+}
+
+// txOp is single, fully rendered and validated operation of transaction.
+type txOp struct {
+	typ    api.TransactionOperationType
+	entity string
+	obj    api.UntypedDto
+	flt    query.FilterExpression
+}
+
+// resolveVars merges variables declared in template with values supplied by caller.
+// Caller can only supply variables that are declared in template.
+// Declared variable with null or empty object ({}) value has no default, so caller must supply it.
+func resolveVars(declared *map[string]any, supplied api.UntypedDto) (map[string]any, error) {
+	res := make(map[string]any)
+	if declared != nil {
+		maps.Copy(res, *declared)
+	}
+	for k, v := range supplied {
+		if _, ok := res[k]; !ok {
+			return nil, badTxRequest("variable '%s' is not declared in transaction template", k)
+		}
+		res[k] = v
+	}
+	for k, v := range res {
+		if _, isSupplied := supplied[k]; isSupplied {
+			continue
+		}
+		if m, isMap := v.(map[string]any); v == nil || (isMap && len(m) == 0) {
+			return nil, badTxRequest("variable '%s' is required", k)
+		}
+	}
+	return res, nil
+}
+
+func badTxRequest(format string, args ...any) error {
+	return types.NewErrorWithStatus(fmt.Sprintf(format, args...), http.StatusBadRequest)
+}
+
+// prepareTx renders and validates all operations of template, so that nothing is sent to database
+// unless whole transaction is well-formed.
+func prepareTx(tt api.TransactionTemplate, vars map[string]any) ([]txOp, error) {
+	if len(tt.Operations) == 0 {
+		return nil, badTxRequest("no operations defined in transaction")
+	}
+	ops := make([]txOp, 0, len(tt.Operations))
+	for idx, op := range tt.Operations {
+		var (
+			err error
+			o   = txOp{typ: op.Type}
+		)
+		if o.entity, err = renderKey(op.Entity, vars); err != nil {
+			return nil, badTxRequest("operation %d: %v", idx, err)
+		}
+		if !query.ValidEntityName(o.entity) {
+			return nil, badTxRequest("operation %d: invalid entity name '%s'", idx, o.entity)
+		}
+		if op.Object != nil {
+			if o.obj, err = renderMap(*op.Object, vars); err != nil {
+				return nil, badTxRequest("operation %d: %v", idx, err)
+			}
+		}
+		if op.Filter != nil {
+			var (
+				f   api.UntypedDto
+				few *query.FilterExpressionWrapper
+			)
+			if f, err = renderMap(*op.Filter, vars); err != nil {
+				return nil, badTxRequest("operation %d: %v", idx, err)
+			}
+			if few, err = fluent.Transform[query.FilterExpressionWrapper](f, dom.DefaultJsonCodec()); err != nil {
+				return nil, badTxRequest("operation %d: invalid filter: %v", idx, err)
+			}
+			if o.flt = few.AsFilterExpression(); o.flt == nil {
+				return nil, badTxRequest("operation %d: empty filter", idx)
+			}
+			// fail early on invalid column names/operators/values
+			if _, _, err = query.ToSQL(o.flt); err != nil {
+				return nil, badTxRequest("operation %d: %v", idx, err)
+			}
+		}
+		switch op.Type {
+		case api.TransactionOperationTypeCREATE:
+			if len(o.obj) == 0 {
+				return nil, badTxRequest("operation %d: CREATE requires object", idx)
+			}
+		case api.TransactionOperationTypeUPDATE:
+			if len(o.obj) == 0 || o.flt == nil {
+				return nil, badTxRequest("operation %d: UPDATE requires both object and filter", idx)
+			}
+		case api.TransactionOperationTypeDELETE:
+			if o.flt == nil {
+				return nil, badTxRequest("operation %d: DELETE requires filter", idx)
+			}
+		default:
+			return nil, badTxRequest("operation %d: unsupported operation type '%s'", idx, op.Type)
+		}
+		ops = append(ops, o)
+	}
+	return ops, nil
+}
+
+// executeTx executes all operations of transaction template atomically: either all of them succeed,
+// or none of them has any effect.
+func (rs *restServer) executeTx(ctx context.Context, c crud.Interface, tt api.TransactionTemplate, supplied api.UntypedDto) error {
+	vars, err := resolveVars(tt.Vars, supplied)
+	if err != nil {
+		return err
+	}
+	ops, err := prepareTx(tt, vars)
+	if err != nil {
+		return err
+	}
+	return c.Transaction(ctx, func(ctx context.Context, _ *sql.Tx) error {
+		for idx, op := range ops {
+			var opErr error
+			switch op.typ {
+			case api.TransactionOperationTypeCREATE:
+				_, opErr = c.Create(ctx, op.entity, op.obj)
+			case api.TransactionOperationTypeUPDATE:
+				opErr = c.UpdateMatching(ctx, op.entity, op.obj, op.flt)
+			case api.TransactionOperationTypeDELETE:
+				opErr = c.DeleteMatching(ctx, op.entity, op.flt)
+			}
+			if opErr != nil {
+				rs.l.WarnContext(ctx, "transaction operation failed", "index", idx, "type", op.typ,
+					"entity", op.entity, "error", opErr)
+				return opErr
+			}
+		}
+		return nil
+	})
+}
+
+var (
+	errTxNotAllowed = types.NewErrorWithStatus("transactions are not allowed by configuration",
+		http.StatusMethodNotAllowed)
+	errArbitraryTxNotAllowed = types.NewErrorWithStatus("arbitrary transactions are not allowed by configuration",
+		http.StatusMethodNotAllowed)
+)

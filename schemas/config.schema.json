@@ -72,6 +72,14 @@
           "description": "Flag to enable read operations. When omitted, then true (enabled) is assumed",
           "type": "boolean"
         },
+        "tx": {
+          "description": "Flag to enable transaction templates.\nDisabled by default.",
+          "type": "boolean"
+        },
+        "tx_arbitrary": {
+          "description": "Flag to enable execution of arbitrary transactions from caller.\nRequires \"tx\" to be enabled as well. Disabled by default.",
+          "type": "boolean"
+        },
         "update": {
           "description": "Flag to enable update operations. When omitted, then false (disabled) is assumed",
           "type": "boolean"
@@ -128,6 +136,12 @@
         },
         "server": {
           "$ref": "https://raw.githubusercontent.com/rkosegi/go-http-commons/refs/heads/main/schemas/server.config.json"
+        },
+        "transaction_templates": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TransactionTemplate"
+          },
+          "description": "Dictionary of transaction templates"
         }
       },
       "required": [
@@ -147,6 +161,61 @@
           "type": "integer"
         }
       }
+    },
+    "TransactionOperation": {
+      "additionalProperties": false,
+      "description": "Specification of operation within the transaction",
+      "properties": {
+        "entity": {
+          "description": "Name of entity to act on.\nMay contain go template",
+          "type": "string"
+        },
+        "filter": {
+          "additionalProperties": true,
+          "description": "Filter expression object.\nEach map keys and leaf property of string type are checked for go template and rendered.\nValues are always sent to database as bound parameters.",
+          "type": "object"
+        },
+        "object": {
+          "additionalProperties": true,
+          "description": "Object to insert or update.\nEach map keys and leaf property of string type are checked for go template and rendered.\nTemplate consisting of single variable reference (e.g. \"{{ .id }}\") preserves type of variable value.",
+          "type": "object"
+        },
+        "type": {
+          "$ref": "#/$defs/TransactionOperationType"
+        }
+      },
+      "required": [
+        "entity",
+        "type"
+      ]
+    },
+    "TransactionOperationType": {
+      "description": "Type of operation within the transaction.\nCREATE - insert \"object\" as new entity instance\nUPDATE - set properties from \"object\" on all entity instances matching \"filter\"\nDELETE - delete all entity instances matching \"filter\"",
+      "enum": [
+        "UPDATE",
+        "DELETE",
+        "CREATE"
+      ],
+      "type": "string"
+    },
+    "TransactionTemplate": {
+      "properties": {
+        "operations": {
+          "description": "Sequence of operations to perform within the transaction in the order of declaration",
+          "items": {
+            "$ref": "#/$defs/TransactionOperation"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "vars": {
+          "additionalProperties": true,
+          "description": "Variables dictionary. Each variable referenced in operations must be declared here.\nValue is default value of variable. Variable with null or empty object ({}) value has no default,\nso caller must provide it. Caller can't provide variables that are not declared."
+        }
+      },
+      "required": [
+        "operations"
+      ]
     }
   },
   "$id": "https://github.com/rkosegi/db2rest-bridge/schemas/Config",

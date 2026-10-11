@@ -41,3 +41,9 @@ actions:
         x-go-type: time.Duration
       entities:
         x-go-type: map[string]*EntityConfig
+  - target: $.components.schemas.TransactionOperation.properties
+    update:
+      object:
+        x-go-type: UntypedDto
+      filter:
+        x-go-type: UntypedDto

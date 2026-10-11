@@ -113,6 +113,44 @@ func (be *BackendConfig) DB() *sql.DB {
 	return be.Db
 }
 
+func (be *BackendConfig) TxAllowed() bool {
+	return be.Tx != nil && *be.Tx
+}
+
+func (be *BackendConfig) TxArbitraryAllowed() bool {
+	return be.TxAllowed() && be.TxArbitrary != nil && *be.TxArbitrary
+}
+
+// check performs static validation of transaction template.
+// Validation that depends on variable values happens at execution time.
+func (tt *TransactionTemplate) check() error {
+	if len(tt.Operations) == 0 {
+		return errors.New("no operations defined")
+	}
+	for i, op := range tt.Operations {
+		if op.Entity == "" {
+			return fmt.Errorf("operation %d: missing entity", i)
+		}
+		switch op.Type {
+		case TransactionOperationTypeCREATE:
+			if op.Object == nil {
+				return fmt.Errorf("operation %d: CREATE requires object", i)
+			}
+		case TransactionOperationTypeUPDATE:
+			if op.Object == nil || op.Filter == nil {
+				return fmt.Errorf("operation %d: UPDATE requires both object and filter", i)
+			}
+		case TransactionOperationTypeDELETE:
+			if op.Filter == nil {
+				return fmt.Errorf("operation %d: DELETE requires filter", i)
+			}
+		default:
+			return fmt.Errorf("operation %d: unsupported type '%s'", i, op.Type)
+		}
+	}
+	return nil
+}
+
 type Backends map[string]*BackendConfig
 
 var defCorsConfig = ccfg.CorsConfig{
@@ -139,6 +177,14 @@ func (c *Config) CheckAndNormalize() error {
 	}
 	if len(c.Backends) == 0 {
 		return ErrNoBackend
+	}
+	if c.TransactionTemplates == nil {
+		c.TransactionTemplates = new(make(map[string]TransactionTemplate))
+	}
+	for name, tt := range *c.TransactionTemplates {
+		if err := tt.check(); err != nil {
+			return fmt.Errorf("invalid transaction template '%s': %w", name, err)
+		}
 	}
 	if c.Server.Telemetry == nil {
 		c.Server.Telemetry = &ccfg.TelemetryConfig{

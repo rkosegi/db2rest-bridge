@@ -59,6 +59,68 @@ Notes:
   same as with MySQL.
 - Constraint violations are mapped to HTTP status codes (unique/primary/foreign key - `409`, not null/check - `400`).
 
+## Transactions
+
+Multiple create/update/delete operations can be executed in single database transaction:
+either all of them succeed, or none of them has any effect.
+Transactions are disabled by default and are enabled per backend:
+
+```yaml
+backends:
+  demo:
+    dsn: "demo:demo@tcp(localhost)/demo?parseTime=true"
+    create: true
+    update: true
+    delete: true
+    tx: true            # allow execution of transaction templates
+    tx_arbitrary: true  # also allow callers to submit their own transactions (requires tx)
+transaction_templates:
+  delete_country_with_cities:
+    vars:
+      id: {}            # {} or null = no default value, caller must provide it
+      reason: cleanup   # any other value is default, caller can override it
+    operations:
+      - type: DELETE
+        entity: city
+        filter:
+          simple: {name: country_id, op: '=', val: '{{ .id }}'}
+      - type: DELETE
+        entity: country
+        filter:
+          simple: {name: id, op: '=', val: '{{ .id }}'}
+```
+
+| Endpoint                                  | Requires             | Body                                         |
+|-------------------------------------------|----------------------|----------------------------------------------|
+| `POST /{backend}/_transaction/{template}` | `tx`                 | variables, e.g. `{"id": 42}` (can be empty)  |
+| `POST /{backend}/_transaction`            | `tx`, `tx_arbitrary` | whole transaction (`vars` and `operations`)  |
+
+Each operation has `type` (`CREATE`, `UPDATE` or `DELETE`), `entity` and, depending on type,
+`object` (`CREATE`, `UPDATE`) and `filter` (`UPDATE`, `DELETE`, same format as in `mutate` endpoint).
+
+- Entity name, keys and all string values within `object` and `filter` are rendered as
+  [Go templates](https://pkg.go.dev/text/template) with variables as data.
+  Template consisting of single variable reference (`'{{ .id }}'`) keeps the type of the value (number, boolean, null),
+  any other template renders to string.
+- Caller can only provide variables that are declared in `vars`, referencing undeclared variable is an error.
+- Rendered values are always sent to database as bound parameters, so variables can't alter structure of SQL statements.
+- Whole transaction is rendered and validated before anything is sent to the database.
+  Invalid input is rejected with `400`, constraint violation causes rollback and `409`.
+- Operations still need to be permitted by backend's `create`/`update`/`delete` flags.
+- Templates are validated during startup.
+
+Go client:
+
+```go
+tx, _ := client.NewTx("http://localhost:22001/api/v1", "demo")
+err := tx.ExecuteTemplate(ctx, "delete_country_with_cities", api.UntypedDto{"id": 42})
+
+del, _ := client.TxDelete("city", query.SimpleExpr("country_id", query.OpEq, 42))
+err = tx.Execute(ctx, api.TransactionTemplate{
+    Operations: []api.TransactionOperation{del, client.TxCreate("audit_log", api.UntypedDto{"msg": "deleted"})},
+})
+```
+
 ## Security
 
 Security is hard, so I won't even pretend :innocent:.
