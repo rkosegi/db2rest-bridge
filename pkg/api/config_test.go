@@ -77,3 +77,24 @@ func TestIsSqliteInMemory(t *testing.T) {
 	}
 	assert.False(t, (&BackendConfig{Driver: new(Mysql), Dsn: ""}).isSqliteInMemory())
 }
+
+func TestTransactionTemplateCheck(t *testing.T) {
+	flt := &UntypedDto{"simple": map[string]any{"name": "id", "op": "=", "val": 1}}
+	valid := TransactionTemplate{Operations: []TransactionOperation{
+		{Type: TransactionOperationTypeDELETE, Entity: "x", Filter: flt},
+	}}
+	c := &Config{Backends: Backends{"A": {}}, TransactionTemplates: &map[string]TransactionTemplate{"ok": valid}}
+	assert.NoError(t, c.CheckAndNormalize())
+
+	for name, tt := range map[string]TransactionTemplate{
+		"no operations":   {},
+		"missing entity":  {Operations: []TransactionOperation{{Type: TransactionOperationTypeDELETE, Filter: flt}}},
+		"create w/o obj":  {Operations: []TransactionOperation{{Type: TransactionOperationTypeCREATE, Entity: "x"}}},
+		"update w/o flt":  {Operations: []TransactionOperation{{Type: TransactionOperationTypeUPDATE, Entity: "x", Object: flt}}},
+		"delete w/o flt":  {Operations: []TransactionOperation{{Type: TransactionOperationTypeDELETE, Entity: "x"}}},
+		"unknown op type": {Operations: []TransactionOperation{{Type: "MERGE", Entity: "x", Filter: flt}}},
+	} {
+		c = &Config{Backends: Backends{"A": {}}, TransactionTemplates: &map[string]TransactionTemplate{name: tt}}
+		assert.Error(t, c.CheckAndNormalize(), name)
+	}
+}

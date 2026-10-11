@@ -46,6 +46,25 @@ type impl struct {
 	mdCache *ttlcache.Cache[string, map[string]*sql.ColumnType]
 }
 
+// querier is common subset of *sql.DB and *sql.Tx
+type querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// txKey is context key of transaction in progress. It's bound to backend instance,
+// so transaction of one backend can never leak into another one.
+type txKey struct{ be *impl }
+
+// q gets transaction carried by context, if any, otherwise connection pool.
+func (be *impl) q(ctx context.Context) querier {
+	if tx, ok := ctx.Value(txKey{be}).(*sql.Tx); ok {
+		return tx
+	}
+	return be.config.DB()
+}
+
 type Opt func(*impl)
 
 func WithLogger(l *slog.Logger) Opt {
@@ -70,11 +89,26 @@ func newImpl(be *api.BackendConfig, opts ...Opt) Interface {
 	return i
 }
 
+// Load implements ttlcache.Loader, used on cache miss outside any transaction.
 func (be *impl) Load(c *ttlcache.Cache[string, map[string]*sql.ColumnType], key string) *ttlcache.Item[string, map[string]*sql.ColumnType] {
+	return be.loadMetadata(context.Background(), c, key)
+}
+
+// metadata gets column metadata of entity from cache. On cache miss, metadata are loaded using same connection
+// (or transaction) as rest of the operation, so it can't deadlock on exhausted connection pool.
+func (be *impl) metadata(ctx context.Context, entity string) *ttlcache.Item[string, map[string]*sql.ColumnType] {
+	return be.mdCache.Get(entity, ttlcache.WithLoader[string, map[string]*sql.ColumnType](
+		ttlcache.LoaderFunc[string, map[string]*sql.ColumnType](
+			func(c *ttlcache.Cache[string, map[string]*sql.ColumnType], key string) *ttlcache.Item[string, map[string]*sql.ColumnType] {
+				return be.loadMetadata(ctx, c, key)
+			})))
+}
+
+func (be *impl) loadMetadata(ctx context.Context, c *ttlcache.Cache[string, map[string]*sql.ColumnType], key string) *ttlcache.Item[string, map[string]*sql.ColumnType] {
 	be.l.Debug("loading entity metadata into cache", "entity", key)
 	qry := makeSelectById(key, be.config.IdColumn(key))
 	be.l.Debug("SQL", "query", qry)
-	rows, err := be.config.DB().Query(qry, "0")
+	rows, err := be.q(ctx).QueryContext(ctx, qry, "0")
 	if err != nil {
 		return nil
 	}
@@ -95,7 +129,7 @@ func (be *impl) Load(c *ttlcache.Cache[string, map[string]*sql.ColumnType], key 
 func (be *impl) fetchOneItem(ctx context.Context, entity, id string, retrieve bool) (res api.UntypedDto, err error) {
 	qry := makeSelectById(entity, be.config.IdColumn(entity))
 	be.l.Debug("SQL", "query", qry)
-	rows, err := be.config.DB().QueryContext(ctx, qry, id)
+	rows, err := be.q(ctx).QueryContext(ctx, qry, id)
 	if err != nil {
 		return nil, types.WrapError("failed to fetch single row", err)
 	}
@@ -133,25 +167,42 @@ func (be *impl) ListItems(ctx context.Context, entity string, qe query.Interface
 	if qe == nil {
 		qe = query.DefaultQuery
 	}
-	whereExpr := ""
-	flt := qe.Filter()
-	if flt != nil {
-		whereExpr = fmt.Sprintf(" WHERE %v", flt)
+	var (
+		whereExpr string
+		orderExpr string
+		args      []any
+	)
+	if flt := qe.Filter(); flt != nil {
+		var fltSql string
+		if fltSql, args, err = query.ToSQL(flt); err != nil {
+			return nil, err
+		}
+		whereExpr = " WHERE " + fltSql
 	}
-	var pageOffset = qe.Paging().Offset()
-	pageSize := be.config.ApplyPageSizeLimit(entity, qe.Paging().Size())
-	qe = query.BuilderFrom(qe).Paging(pageOffset, pageSize).Build()
+	if len(qe.Orders()) > 0 {
+		if orderExpr, err = query.OrdersToSQL(qe.Orders()); err != nil {
+			return nil, err
+		}
+		orderExpr = " ORDER BY " + orderExpr
+	}
+	var pageOffset uint64
+	pageSize := query.DefaultPageSize
+	if qe.Paging() != nil {
+		pageOffset = qe.Paging().Offset()
+		pageSize = qe.Paging().Size()
+	}
+	pageSize = be.config.ApplyPageSizeLimit(entity, pageSize)
 	qry = fmt.Sprintf("SELECT COUNT(1) FROM `%s`%s", entity, whereExpr)
 	be.l.Debug("SQL", "query", qry)
-	row := be.config.DB().QueryRowContext(ctx, qry)
+	row := be.q(ctx).QueryRowContext(ctx, qry, args...)
 	if err = row.Scan(&cnt); err != nil {
 		return nil, types.WrapError("failed to determine resultset size", err)
 	}
 	res := []api.UntypedDto{}
 	if cnt > 0 {
-		qry = fmt.Sprintf("SELECT * FROM `%s`%s", entity, qe.String())
+		qry = fmt.Sprintf("SELECT * FROM `%s`%s%s LIMIT %d, %d", entity, whereExpr, orderExpr, pageOffset, pageSize)
 		be.l.Debug("SQL", "query", qry)
-		if res, err = be.fetchRows(ctx, qry); err != nil {
+		if res, err = be.fetchRows(ctx, qry, args...); err != nil {
 			return nil, types.WrapError("failed to fetch rows", err)
 		}
 	}
@@ -178,7 +229,7 @@ func (be *impl) QueryNamed(ctx context.Context, name string, qry query.Interface
 
 	countQry := fmt.Sprintf("SELECT COUNT(1) FROM (%s) AS wrapper", savedQry)
 	be.l.Debug("SQL", "query", countQry)
-	row := be.config.DB().QueryRowContext(ctx, countQry, args...)
+	row := be.q(ctx).QueryRowContext(ctx, countQry, args...)
 	var cnt int
 	if err = row.Scan(&cnt); err != nil {
 		return nil, types.WrapError("failed to determine resultset size", err)
@@ -202,7 +253,7 @@ func (be *impl) QueryNamed(ctx context.Context, name string, qry query.Interface
 }
 
 func (be *impl) fetchRows(ctx context.Context, qry string, args ...any) ([]api.UntypedDto, error) {
-	rows, err := be.config.DB().QueryContext(ctx, qry, args...)
+	rows, err := be.q(ctx).QueryContext(ctx, qry, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +290,7 @@ func (be *impl) ListEntities(ctx context.Context) ([]string, error) {
 	)
 	qry := be.d.listTablesQuery
 	be.l.Debug("SQL", "query", qry)
-	rows, err := be.config.DB().QueryContext(ctx, qry)
+	rows, err := be.q(ctx).QueryContext(ctx, qry)
 	if err != nil {
 		return nil, types.WrapError("failed to list entity tables", err)
 	}
@@ -277,7 +328,7 @@ func (be *impl) Delete(ctx context.Context, entity, id string) (err error) {
 	}
 	qry := makeDeleteByIdQuery(be.d, entity, be.config.IdColumn(entity))
 	be.l.Debug("SQL", "query", qry)
-	_, err = be.config.DB().ExecContext(ctx, qry, id)
+	_, err = be.q(ctx).ExecContext(ctx, qry, id)
 	return err
 }
 
@@ -285,14 +336,13 @@ func (be *impl) Update(ctx context.Context, entity, id string, body api.UntypedD
 	if !*be.config.Update {
 		return nil, errUpdateNotAllowed
 	}
-	md := be.mdCache.Get(entity)
-	if md != nil {
+	if md := be.metadata(ctx, entity); md != nil {
 		body = remapBody(md, body)
 	}
 	qry, values := makeUpdateByIdQuery(be.d, entity, be.config.IdColumn(entity), body)
 	values = append(values, id)
 	be.l.Debug("SQL", "query", qry)
-	if _, err := be.config.DB().ExecContext(ctx, qry, values...); err != nil {
+	if _, err := be.q(ctx).ExecContext(ctx, qry, values...); err != nil {
 		return nil, types.WrapError("failed to update entity", err)
 	}
 	return be.fetchOneItem(ctx, entity, id, true)
@@ -340,13 +390,12 @@ func (be *impl) Create(ctx context.Context, entity string, body api.UntypedDto) 
 		id  int64
 		res sql.Result
 	)
-	md := be.mdCache.Get(entity)
-	if md != nil {
+	if md := be.metadata(ctx, entity); md != nil {
 		body = remapBody(md, body)
 	}
 	qry, values := makeInsertQuery(entity, body)
 	be.l.Debug("SQL", "query", qry)
-	if res, err = be.config.DB().ExecContext(ctx, qry, values...); err != nil {
+	if res, err = be.q(ctx).ExecContext(ctx, qry, values...); err != nil {
 		return nil, err
 	}
 	// TODO: this could be configurable. There are scenarios where you don't use auto increment
@@ -368,7 +417,7 @@ func (be *impl) MultiDelete(ctx context.Context, entity string, ids []any) error
 	default:
 		qry := makeDeleteByMultiIdQuery(entity, be.config.IdColumn(entity), ic)
 		be.l.Debug("SQL", "query", qry)
-		_, err := be.config.DB().ExecContext(ctx, qry, ids...)
+		_, err := be.q(ctx).ExecContext(ctx, qry, ids...)
 		return err
 	}
 }
@@ -377,17 +426,17 @@ func (be *impl) DeleteMatching(ctx context.Context, entity string, flt query.Fil
 	if !*be.config.Delete {
 		return errDeleteNotAllowed
 	}
-	qry := makeDeleteByFilterQuery(entity, flt.String())
+	fltSql, args, err := query.ToSQL(flt)
+	if err != nil {
+		return err
+	}
+	qry := makeDeleteByFilterQuery(entity, fltSql)
 	be.l.DebugContext(ctx, "SQL", "query", qry)
-	_, err := be.config.DB().ExecContext(ctx, qry)
+	_, err = be.q(ctx).ExecContext(ctx, qry, args...)
 	return err
 }
 
-func (be *impl) MultiUpdate(ctx context.Context, entity string, objs []api.UntypedDto) error {
-	var (
-		err error
-		tx  *sql.Tx
-	)
+func (be *impl) MultiUpdate(ctx context.Context, entity string, objs []api.UntypedDto) (err error) {
 	if !*be.config.Update {
 		return errUpdateNotAllowed
 	}
@@ -403,82 +452,97 @@ func (be *impl) MultiUpdate(ctx context.Context, entity string, objs []api.Untyp
 				http.StatusBadRequest)
 		}
 	}
-	// metadata must be obtained before transaction is started: loading it on cache miss needs another connection,
-	// which would deadlock when connection pool is limited to single connection (e.g. in-memory SQLite).
-	md := be.mdCache.Get(entity)
-	tx, err = be.config.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return err
-	}
-
-	for i, obj := range objs {
-		id := ids[i]
-		if md != nil {
-			obj = remapBody(md, obj)
+	return be.Transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		md := be.metadata(ctx, entity)
+		for i, obj := range objs {
+			if md != nil {
+				obj = remapBody(md, obj)
+			}
+			qry, values := makeUpdateByIdQuery(be.d, entity, idCol, obj)
+			values = append(values, ids[i])
+			be.l.Debug("SQL", "query", qry)
+			if _, err := tx.ExecContext(ctx, qry, values...); err != nil {
+				return err
+			}
 		}
-		qry, values := makeUpdateByIdQuery(be.d, entity, idCol, obj)
-		values = append(values, id)
-		be.l.Debug("SQL", "query", qry)
-		if _, err = tx.ExecContext(ctx, qry, values...); err != nil {
-			be.l.ErrorContext(ctx, "query execution failed, rolling back", "err", err)
-			return errors.Join(err, tx.Rollback())
-		}
-	}
-	return tx.Commit()
+		return nil
+	})
 }
 
 func (be *impl) UpdateMatching(ctx context.Context, entity string, obj api.UntypedDto, flt query.FilterExpression) error {
 	if !*be.config.Update {
 		return errUpdateNotAllowed
 	}
-	md := be.mdCache.Get(entity)
-	if md != nil {
+	if len(obj) == 0 {
+		return types.NewErrorWithStatus("nothing to update", http.StatusBadRequest)
+	}
+	fltSql, args, err := query.ToSQL(flt)
+	if err != nil {
+		return err
+	}
+	if md := be.metadata(ctx, entity); md != nil {
 		obj = remapBody(md, obj)
 	}
-	qry, values := makeUpdateByFilterQuery(entity, obj, flt.String())
+	qry, values := makeUpdateByFilterQuery(entity, obj, fltSql)
 	be.l.Debug("SQL", "query", qry)
-	_, err := be.config.DB().ExecContext(ctx, qry, values...)
+	_, err = be.q(ctx).ExecContext(ctx, qry, append(values, args...)...)
 	return err
 }
 
-func (be *impl) MultiCreate(ctx context.Context, entity string, replace bool, objs []api.UntypedDto) error {
-	var (
-		err error
-		tx  *sql.Tx
-	)
+func (be *impl) MultiCreate(ctx context.Context, entity string, replace bool, objs []api.UntypedDto) (err error) {
 	if !*be.config.Create {
 		return errCreateNotAllowed
 	}
 
-	// see MultiUpdate for why metadata is obtained prior to starting transaction
-	md := be.mdCache.Get(entity)
-	tx, err = be.config.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	return be.Transaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		md := be.metadata(ctx, entity)
+		for _, obj := range objs {
+			if md != nil {
+				obj = remapBody(md, obj)
+			}
+			var (
+				qry    string
+				values []any
+			)
+			if replace {
+				qry, values = makeReplaceQuery(entity, obj)
+			} else {
+				qry, values = makeInsertQuery(entity, obj)
+			}
+			be.l.Debug("SQL", "query", qry)
+			if _, err := tx.ExecContext(ctx, qry, values...); err != nil {
+				return types.WrapErrorWithStatus("query failed: "+qry, err, http.StatusInternalServerError)
+			}
+		}
+		return nil
+	})
+}
+
+// Transaction runs fn within database transaction. Every operation of this Interface invoked with context
+// passed to fn participates in the transaction. Transaction is committed when fn returns nil and rolled back
+// when it returns an error (or panics). When called with context that already carries transaction of this backend,
+// fn simply joins it, so bulk operations can be composed into larger transactions.
+func (be *impl) Transaction(ctx context.Context, fn func(ctx context.Context, tx *sql.Tx) error) (err error) {
+	if tx, ok := ctx.Value(txKey{be}).(*sql.Tx); ok {
+		return fn(ctx, tx)
+	}
+	tx, err := be.config.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
+		return types.WrapError("failed to start transaction", err)
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			_ = tx.Rollback()
+			panic(p)
+		}
+	}()
+	if err = fn(context.WithValue(ctx, txKey{be}, tx), tx); err != nil {
+		be.l.WarnContext(ctx, "rolling back transaction", "err", err)
+		if rbErr := tx.Rollback(); rbErr != nil {
+			return errors.Join(err, rbErr)
+		}
 		return err
 	}
-	for _, obj := range objs {
-		if md != nil {
-			obj = remapBody(md, obj)
-		}
-		var (
-			qry    string
-			values []any
-		)
-		if replace {
-			qry, values = makeReplaceQuery(entity, obj)
-		} else {
-			qry, values = makeInsertQuery(entity, obj)
-		}
-
-		be.l.Debug("SQL", "query", qry)
-		if _, err = tx.ExecContext(ctx, qry, values...); err != nil {
-			be.l.ErrorContext(ctx, "query execution failed, rolling back", "err", err)
-			return errors.Join(types.WrapErrorWithStatus(
-				"query failed: "+qry, err, http.StatusInternalServerError),
-				tx.Rollback())
-		}
-	}
-
 	return tx.Commit()
 }
 

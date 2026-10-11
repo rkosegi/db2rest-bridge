@@ -45,6 +45,13 @@ const (
 	MutateModeUPDATE MutateMode = "UPDATE"
 )
 
+// Defines values for TransactionOperationType.
+const (
+	TransactionOperationTypeCREATE TransactionOperationType = "CREATE"
+	TransactionOperationTypeDELETE TransactionOperationType = "DELETE"
+	TransactionOperationTypeUPDATE TransactionOperationType = "UPDATE"
+)
+
 // BackendConfig defines model for BackendConfig.
 type BackendConfig struct {
 	ConnMaxIdleTime *time.Duration `json:"conn_max_idle_time,omitempty" yaml:"conn_max_idle_time,omitempty"`
@@ -91,6 +98,14 @@ type BackendConfig struct {
 
 	// Read Flag to enable read operations. When omitted, then true (enabled) is assumed
 	Read *bool `json:"read,omitempty" yaml:"read,omitempty"`
+
+	// Tx Flag to enable transaction templates.
+	// Disabled by default.
+	Tx *bool `json:"tx,omitempty" yaml:"tx,omitempty"`
+
+	// TxArbitrary Flag to enable execution of arbitrary transactions from caller.
+	// Requires "tx" to be enabled as well. Disabled by default.
+	TxArbitrary *bool `json:"tx_arbitrary,omitempty" yaml:"tx_arbitrary,omitempty"`
 
 	// Update Flag to enable update operations. When omitted, then false (disabled) is assumed
 	Update *bool `json:"update,omitempty" yaml:"update,omitempty"`
@@ -165,6 +180,9 @@ type Config struct {
 
 	// Server Server configuration
 	Server ccfg.ServerConfig `json:"server" yaml:"server"`
+
+	// TransactionTemplates Dictionary of transaction templates
+	TransactionTemplates *map[string]TransactionTemplate `json:"transaction_templates,omitempty" yaml:"transaction_templates,omitempty"`
 }
 
 // EntityConfig defines model for EntityConfig.
@@ -233,6 +251,46 @@ type PagedResult struct {
 	TotalCount *int `json:"total_count,omitempty" yaml:"total_count,omitempty"`
 }
 
+// TransactionOperation Specification of operation within the transaction
+type TransactionOperation struct {
+	// Entity Name of entity to act on.
+	// May contain go template
+	Entity string `json:"entity" yaml:"entity"`
+
+	// Filter Filter expression object.
+	// Each map keys and leaf property of string type are checked for go template and rendered.
+	// Values are always sent to database as bound parameters.
+	Filter *UntypedDto `json:"filter,omitempty" yaml:"filter,omitempty"`
+
+	// Object Object to insert or update.
+	// Each map keys and leaf property of string type are checked for go template and rendered.
+	// Template consisting of single variable reference (e.g. "{{ .id }}") preserves type of variable value.
+	Object *UntypedDto `json:"object,omitempty" yaml:"object,omitempty"`
+
+	// Type Type of operation within the transaction.
+	// CREATE - insert "object" as new entity instance
+	// UPDATE - set properties from "object" on all entity instances matching "filter"
+	// DELETE - delete all entity instances matching "filter"
+	Type TransactionOperationType `json:"type" yaml:"type"`
+}
+
+// TransactionOperationType Type of operation within the transaction.
+// CREATE - insert "object" as new entity instance
+// UPDATE - set properties from "object" on all entity instances matching "filter"
+// DELETE - delete all entity instances matching "filter"
+type TransactionOperationType string
+
+// TransactionTemplate defines model for TransactionTemplate.
+type TransactionTemplate struct {
+	// Operations Sequence of operations to perform within the transaction in the order of declaration
+	Operations []TransactionOperation `json:"operations" yaml:"operations"`
+
+	// Vars Variables dictionary. Each variable referenced in operations must be declared here.
+	// Value is default value of variable. Variable with null or empty object ({}) value has no default,
+	// so caller must provide it. Caller can't provide variables that are not declared.
+	Vars *map[string]any `json:"vars,omitempty" yaml:"vars,omitempty"`
+}
+
 // UntypedDto Unstructured content, dictionary of string-to-any values.
 type UntypedDto map[string]any
 
@@ -291,6 +349,12 @@ type ListItemsParams struct {
 	//    is equivalent to SQL `(age>35) AND (salary > 5000)`
 	Filter *string `form:"filter,omitempty" json:"filter,omitempty" yaml:"filter,omitempty"`
 }
+
+// DoTransactionJSONRequestBody defines body for DoTransaction for application/json ContentType.
+type DoTransactionJSONRequestBody = TransactionTemplate
+
+// DoTransactionFromTemplateJSONRequestBody defines body for DoTransactionFromTemplate for application/json ContentType.
+type DoTransactionFromTemplateJSONRequestBody = UntypedDto
 
 // CreateItemJSONRequestBody defines body for CreateItem for application/json ContentType.
 type CreateItemJSONRequestBody = UntypedDto
@@ -407,6 +471,50 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /{backend}/_query/{name} (the `QueryNamed` operationId).
 	QueryNamed(ctx context.Context, backend Backend, name string, params *QueryNamedParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DoTransactionWithBody Execute transaction
+	//
+	// Execute a transaction specified in request body.
+	// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+	// Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /{backend}/_transaction (the `DoTransaction` operationId).
+	DoTransactionWithBody(ctx context.Context, backend Backend, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DoTransaction Execute transaction
+	//
+	// Execute a transaction specified in request body.
+	// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+	// Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /{backend}/_transaction (the `DoTransaction` operationId).
+	DoTransaction(ctx context.Context, backend Backend, body DoTransactionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DoTransactionFromTemplateWithBody Execute transaction from template
+	//
+	// Execute a transaction defined in server configuration and referred by name.
+	// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+	// Requires "tx" to be enabled on backend.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /{backend}/_transaction/{name} (the `DoTransactionFromTemplate` operationId).
+	DoTransactionFromTemplateWithBody(ctx context.Context, backend Backend, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DoTransactionFromTemplate Execute transaction from template
+	//
+	// Execute a transaction defined in server configuration and referred by name.
+	// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+	// Requires "tx" to be enabled on backend.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /{backend}/_transaction/{name} (the `DoTransactionFromTemplate` operationId).
+	DoTransactionFromTemplate(ctx context.Context, backend Backend, name string, body DoTransactionFromTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListItems List entity items
 	//
@@ -557,6 +665,90 @@ func (c *Client) ListEntities(ctx context.Context, backend Backend, reqEditors .
 // Corresponds with GET /{backend}/_query/{name} (the `QueryNamed` operationId).
 func (c *Client) QueryNamed(ctx context.Context, backend Backend, name string, params *QueryNamedParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewQueryNamedRequest(c.Server, backend, name, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DoTransactionWithBody Execute transaction
+//
+// Execute a transaction specified in request body.
+// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+// Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /{backend}/_transaction (the `DoTransaction` operationId).
+func (c *Client) DoTransactionWithBody(ctx context.Context, backend Backend, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDoTransactionRequestWithBody(c.Server, backend, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DoTransaction Execute transaction
+//
+// Execute a transaction specified in request body.
+// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+// Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /{backend}/_transaction (the `DoTransaction` operationId).
+func (c *Client) DoTransaction(ctx context.Context, backend Backend, body DoTransactionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDoTransactionRequest(c.Server, backend, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DoTransactionFromTemplateWithBody Execute transaction from template
+//
+// Execute a transaction defined in server configuration and referred by name.
+// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+// Requires "tx" to be enabled on backend.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /{backend}/_transaction/{name} (the `DoTransactionFromTemplate` operationId).
+func (c *Client) DoTransactionFromTemplateWithBody(ctx context.Context, backend Backend, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDoTransactionFromTemplateRequestWithBody(c.Server, backend, name, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DoTransactionFromTemplate Execute transaction from template
+//
+// Execute a transaction defined in server configuration and referred by name.
+// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+// Requires "tx" to be enabled on backend.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /{backend}/_transaction/{name} (the `DoTransactionFromTemplate` operationId).
+func (c *Client) DoTransactionFromTemplate(ctx context.Context, backend Backend, name string, body DoTransactionFromTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDoTransactionFromTemplateRequest(c.Server, backend, name, body)
 	if err != nil {
 		return nil, err
 	}
@@ -951,6 +1143,107 @@ func NewQueryNamedRequest(server string, backend Backend, name string, params *Q
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewDoTransactionRequest calls the generic DoTransaction builder with application/json body
+func NewDoTransactionRequest(server string, backend Backend, body DoTransactionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDoTransactionRequestWithBody(server, backend, "application/json", bodyReader)
+}
+
+// NewDoTransactionRequestWithBody constructs an http.Request for the DoTransaction method, with any body, and a specified content type
+func NewDoTransactionRequestWithBody(server string, backend Backend, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "backend", backend, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/" + pathParam0 + "/_transaction"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDoTransactionFromTemplateRequest calls the generic DoTransactionFromTemplate builder with application/json body
+func NewDoTransactionFromTemplateRequest(server string, backend Backend, name string, body DoTransactionFromTemplateJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDoTransactionFromTemplateRequestWithBody(server, backend, name, "application/json", bodyReader)
+}
+
+// NewDoTransactionFromTemplateRequestWithBody constructs an http.Request for the DoTransactionFromTemplate method, with any body, and a specified content type
+func NewDoTransactionFromTemplateRequestWithBody(server string, backend Backend, name string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "backend", backend, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/" + pathParam0 + "/_transaction/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -1508,6 +1801,50 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /{backend}/_query/{name} (the `QueryNamed` operationId).
 	QueryNamedWithResponse(ctx context.Context, backend Backend, name string, params *QueryNamedParams, reqEditors ...RequestEditorFn) (*QueryNamedResponse, error)
 
+	// DoTransactionWithBodyWithResponse Execute transaction
+	//
+	// Execute a transaction specified in request body.
+	// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+	// Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /{backend}/_transaction (the `DoTransaction` operationId).
+	DoTransactionWithBodyWithResponse(ctx context.Context, backend Backend, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DoTransactionResponse, error)
+
+	// DoTransactionWithResponse Execute transaction
+	//
+	// Execute a transaction specified in request body.
+	// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+	// Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /{backend}/_transaction (the `DoTransaction` operationId).
+	DoTransactionWithResponse(ctx context.Context, backend Backend, body DoTransactionJSONRequestBody, reqEditors ...RequestEditorFn) (*DoTransactionResponse, error)
+
+	// DoTransactionFromTemplateWithBodyWithResponse Execute transaction from template
+	//
+	// Execute a transaction defined in server configuration and referred by name.
+	// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+	// Requires "tx" to be enabled on backend.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /{backend}/_transaction/{name} (the `DoTransactionFromTemplate` operationId).
+	DoTransactionFromTemplateWithBodyWithResponse(ctx context.Context, backend Backend, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DoTransactionFromTemplateResponse, error)
+
+	// DoTransactionFromTemplateWithResponse Execute transaction from template
+	//
+	// Execute a transaction defined in server configuration and referred by name.
+	// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+	// Requires "tx" to be enabled on backend.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /{backend}/_transaction/{name} (the `DoTransactionFromTemplate` operationId).
+	DoTransactionFromTemplateWithResponse(ctx context.Context, backend Backend, name string, body DoTransactionFromTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*DoTransactionFromTemplateResponse, error)
+
 	// ListItemsWithResponse List entity items
 	//
 	// List entity items using provided criteria.
@@ -1770,6 +2107,74 @@ func (r QueryNamedResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r QueryNamedResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DoTransactionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// GetBody returns the raw response body bytes
+func (r DoTransactionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DoTransactionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DoTransactionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DoTransactionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DoTransactionFromTemplateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+}
+
+// GetBody returns the raw response body bytes
+func (r DoTransactionFromTemplateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DoTransactionFromTemplateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DoTransactionFromTemplateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DoTransactionFromTemplateResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2166,6 +2571,74 @@ func (c *ClientWithResponses) QueryNamedWithResponse(ctx context.Context, backen
 	return ParseQueryNamedResponse(rsp)
 }
 
+// DoTransactionWithBodyWithResponse Execute transaction
+//
+// Execute a transaction specified in request body.
+// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+// Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /{backend}/_transaction (the `DoTransaction` operationId).
+func (c *ClientWithResponses) DoTransactionWithBodyWithResponse(ctx context.Context, backend Backend, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DoTransactionResponse, error) {
+	rsp, err := c.DoTransactionWithBody(ctx, backend, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDoTransactionResponse(rsp)
+}
+
+// DoTransactionWithResponse Execute transaction
+//
+// Execute a transaction specified in request body.
+// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+// Requires both "tx" and "tx_arbitrary" to be enabled on backend.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /{backend}/_transaction (the `DoTransaction` operationId).
+func (c *ClientWithResponses) DoTransactionWithResponse(ctx context.Context, backend Backend, body DoTransactionJSONRequestBody, reqEditors ...RequestEditorFn) (*DoTransactionResponse, error) {
+	rsp, err := c.DoTransaction(ctx, backend, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDoTransactionResponse(rsp)
+}
+
+// DoTransactionFromTemplateWithBodyWithResponse Execute transaction from template
+//
+// Execute a transaction defined in server configuration and referred by name.
+// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+// Requires "tx" to be enabled on backend.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /{backend}/_transaction/{name} (the `DoTransactionFromTemplate` operationId).
+func (c *ClientWithResponses) DoTransactionFromTemplateWithBodyWithResponse(ctx context.Context, backend Backend, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DoTransactionFromTemplateResponse, error) {
+	rsp, err := c.DoTransactionFromTemplateWithBody(ctx, backend, name, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDoTransactionFromTemplateResponse(rsp)
+}
+
+// DoTransactionFromTemplateWithResponse Execute transaction from template
+//
+// Execute a transaction defined in server configuration and referred by name.
+// All operations are applied atomically - either all of them succeed, or none of them has any effect.
+// Requires "tx" to be enabled on backend.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /{backend}/_transaction/{name} (the `DoTransactionFromTemplate` operationId).
+func (c *ClientWithResponses) DoTransactionFromTemplateWithResponse(ctx context.Context, backend Backend, name string, body DoTransactionFromTemplateJSONRequestBody, reqEditors ...RequestEditorFn) (*DoTransactionFromTemplateResponse, error) {
+	rsp, err := c.DoTransactionFromTemplate(ctx, backend, name, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDoTransactionFromTemplateResponse(rsp)
+}
+
 // ListItemsWithResponse List entity items
 //
 // List entity items using provided criteria.
@@ -2445,6 +2918,38 @@ func ParseQueryNamedResponse(rsp *http.Response) (*QueryNamedResponse, error) {
 	return response, nil
 }
 
+// ParseDoTransactionResponse parses an HTTP response from a DoTransactionWithResponse call
+func ParseDoTransactionResponse(rsp *http.Response) (*DoTransactionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DoTransactionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
+// ParseDoTransactionFromTemplateResponse parses an HTTP response from a DoTransactionFromTemplateWithResponse call
+func ParseDoTransactionFromTemplateResponse(rsp *http.Response) (*DoTransactionFromTemplateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DoTransactionFromTemplateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	return response, nil
+}
+
 // ParseListItemsResponse parses an HTTP response from a ListItemsWithResponse call
 func ParseListItemsResponse(rsp *http.Response) (*ListItemsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2676,6 +3181,12 @@ type ServerInterface interface {
 	// QueryNamed Execute named query and return the result set
 	// (GET /{backend}/_query/{name})
 	QueryNamed(w http.ResponseWriter, r *http.Request, backend Backend, name string, params QueryNamedParams)
+	// DoTransaction Execute transaction
+	// (POST /{backend}/_transaction)
+	DoTransaction(w http.ResponseWriter, r *http.Request, backend Backend)
+	// DoTransactionFromTemplate Execute transaction from template
+	// (POST /{backend}/_transaction/{name})
+	DoTransactionFromTemplate(w http.ResponseWriter, r *http.Request, backend Backend, name string)
 	// ListItems List entity items
 	// (GET /{backend}/{entity})
 	ListItems(w http.ResponseWriter, r *http.Request, backend Backend, entity Entity, params ListItemsParams)
@@ -2833,6 +3344,67 @@ func (siw *ServerInterfaceWrapper) QueryNamed(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.QueryNamed(w, r, backend, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DoTransaction operation middleware
+func (siw *ServerInterfaceWrapper) DoTransaction(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "backend" -------------
+	var backend Backend
+
+	err = runtime.BindStyledParameterWithOptions("simple", "backend", mux.Vars(r)["backend"], &backend, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "backend", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DoTransaction(w, r, backend)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DoTransactionFromTemplate operation middleware
+func (siw *ServerInterfaceWrapper) DoTransactionFromTemplate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "backend" -------------
+	var backend Backend
+
+	err = runtime.BindStyledParameterWithOptions("simple", "backend", mux.Vars(r)["backend"], &backend, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "backend", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", mux.Vars(r)["name"], &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DoTransactionFromTemplate(w, r, backend, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3335,6 +3907,10 @@ func HandlerWithOptions(si ServerInterface, options GorillaServerOptions) http.H
 
 	r.HandleFunc(options.BaseURL+"/{backend}/_query/{name}", wrapper.QueryNamed).Methods(http.MethodGet)
 
+	r.HandleFunc(options.BaseURL+"/{backend}/_transaction", wrapper.DoTransaction).Methods(http.MethodPost)
+
+	r.HandleFunc(options.BaseURL+"/{backend}/_transaction/{name}", wrapper.DoTransactionFromTemplate).Methods(http.MethodPost)
+
 	r.HandleFunc(options.BaseURL+"/{backend}/{entity}", wrapper.ListItems).Methods(http.MethodGet)
 
 	r.HandleFunc(options.BaseURL+"/{backend}/{entity}", wrapper.CreateItem).Methods(http.MethodPost)
@@ -3359,78 +3935,93 @@ func HandlerWithOptions(si ServerInterface, options GorillaServerOptions) http.H
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"AA==",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

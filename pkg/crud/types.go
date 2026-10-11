@@ -18,6 +18,7 @@ package crud
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
@@ -68,6 +69,10 @@ type Interface interface {
 	MultiCreate(ctx context.Context, entity string, replace bool, objs []api.UntypedDto) error
 	// QueryNamed executes named query that was provided in configuration.
 	QueryNamed(ctx context.Context, name string, qry query.Interface, args ...any) (*api.PagedResult, error)
+	// Transaction executes fn in single database transaction. All operations of this interface that are called
+	// with context passed to fn are part of that transaction. Transaction is committed if fn returns nil,
+	// otherwise it's rolled back. Nested calls join the outer transaction.
+	Transaction(ctx context.Context, fn func(ctx context.Context, tx *sql.Tx) error) error
 }
 
 type NameToCrudMap map[string]Interface
