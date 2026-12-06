@@ -119,6 +119,21 @@ func createInsertOrReplaceQuery(verb, entity string, body api.UntypedDto) (strin
 }
 
 func createUpdateQuery(entity, idColumn string, body api.UntypedDto) (string, []any) {
+	sb, values := makeUpdateQuery(entity, body)
+	sb.WriteString(createSingleItemFilter(idColumn))
+	return sb.String(), values
+}
+
+func makeUpdateMatchingQuery(entity string, body api.UntypedDto, filter string) (string, []any) {
+	sb, values := makeUpdateQuery(entity, body)
+	sb.WriteString("WHERE ")
+	sb.WriteString(filter)
+	return sb.String(), values
+}
+
+// makeUpdateQuery assembles `UPDATE <entity> SET k1=?, .... ` query, without where expression.
+// body is decomposed to sequence of SET statements and value is appended to slice which is returned from function.
+func makeUpdateQuery(entity string, body api.UntypedDto) (*strings.Builder, []any) {
 	sb := strings.Builder{}
 	sb.WriteString("UPDATE `")
 	sb.WriteString(entity)
@@ -138,8 +153,7 @@ func createUpdateQuery(entity, idColumn string, body api.UntypedDto) (string, []
 		}
 	}
 	sb.WriteRune(' ')
-	sb.WriteString(createSingleItemFilter(idColumn))
-	return sb.String(), values
+	return &sb, values
 }
 
 func createDeleteQueryPrefix(entity string) string {
@@ -155,6 +169,15 @@ func createSingleDeleteQuery(entity, idColumn string) string {
 	sb := strings.Builder{}
 	sb.WriteString(createDeleteQueryPrefix(entity))
 	sb.WriteString(createSingleItemFilter(idColumn))
+	return sb.String()
+}
+
+// makeDeleteMatchingQuery generates `DELETE FROM <entity> WHERE <filter>` query
+func makeDeleteMatchingQuery(entity, filter string) string {
+	sb := strings.Builder{}
+	sb.WriteString(createDeleteQueryPrefix(entity))
+	sb.WriteString(`WHERE `)
+	sb.WriteString(filter)
 	return sb.String()
 }
 

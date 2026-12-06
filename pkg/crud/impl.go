@@ -372,6 +372,16 @@ func (be *impl) MultiDelete(ctx context.Context, entity string, ids []any) error
 	}
 }
 
+func (be *impl) DeleteMatching(ctx context.Context, entity string, flt query.FilterExpression) error {
+	if !*be.config.Delete {
+		return errDeleteNotAllowed
+	}
+	qry := makeDeleteMatchingQuery(entity, flt.String())
+	be.l.DebugContext(ctx, "SQL", "query", qry)
+	_, err := be.config.DB().ExecContext(ctx, qry)
+	return err
+}
+
 func (be *impl) MultiUpdate(ctx context.Context, entity string, objs []api.UntypedDto) error {
 	var (
 		err error
@@ -401,6 +411,20 @@ func (be *impl) MultiUpdate(ctx context.Context, entity string, objs []api.Untyp
 		}
 	}
 	return tx.Commit()
+}
+
+func (be *impl) UpdateMatching(ctx context.Context, entity string, obj api.UntypedDto, flt query.FilterExpression) error {
+	if !*be.config.Update {
+		return errUpdateNotAllowed
+	}
+	md := be.mdCache.Get(entity)
+	if md != nil {
+		obj = remapBody(md, obj)
+	}
+	qry, values := makeUpdateMatchingQuery(entity, obj, flt.String())
+	be.l.Debug("SQL", "query", qry)
+	_, err := be.config.DB().ExecContext(ctx, qry, values...)
+	return err
 }
 
 func (be *impl) MultiCreate(ctx context.Context, entity string, replace bool, objs []api.UntypedDto) error {
