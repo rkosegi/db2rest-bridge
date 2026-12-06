@@ -134,6 +134,31 @@ Bulk Operation
     RequestsLibrary.Status Should Be    200    ${response}
     RETURN              ${response}
 
+Mutate
+    [Documentation]     Perform mutate operation over entity.
+    ...    Caller should check response to verify result of the operation.
+    [Arguments]         ${backend}    ${entity}    ${mode}    ${filter}    ${body}=${null}
+    ${uri}              String.Format String    /{}/{}/mutate  ${backend}  ${entity}
+    &{obj}              Builtin.Create Dictionary   mode=${mode}      filter=${filter}    object=${body}
+    ${response}         REST Post       ${uri}  ${obj}
+    RETURN              ${response}
+
+Delete Items With Predicate
+    [Documentation]     Delete items that match given predicate
+    [Arguments]         ${backend}      ${entity}   ${key}  ${value}    ${op}==
+    &{filter}           Builtin.Create Dictionary   name=${key}     val=${value}    op=${op}
+    &{filter}           Builtin.Create Dictionary   simple=${filter}
+    ${response}         Mutate    ${backend}    ${entity}     DELETE     ${filter}
+    RequestsLibrary.Status Should Be    204    ${response}
+
+Update Items With Predicate
+    [Documentation]     Update items that match given predicate
+    [Arguments]         ${backend}      ${entity}   ${body}    ${key}  ${value}    ${op}==
+    &{filter}           Builtin.Create Dictionary   name=${key}     val=${value}    op=${op}
+    &{filter}           Builtin.Create Dictionary   simple=${filter}
+    ${response}         Mutate    ${backend}    ${entity}     UPDATE     ${filter}    ${body}
+    RequestsLibrary.Status Should Be    204    ${response}
+
 List Items With Predicate
     [Documentation]     List all items that matches simple predicate (key OP value)
     [Arguments]         ${backend}      ${entity}   ${key}  ${value}    ${op}==    ${offset}=0    ${size}=20
