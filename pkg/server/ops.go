@@ -25,6 +25,8 @@ import (
 	"github.com/rkosegi/db2rest-bridge/pkg/api"
 	"github.com/rkosegi/db2rest-bridge/pkg/crud"
 	"github.com/rkosegi/db2rest-bridge/pkg/query"
+	"github.com/rkosegi/yaml-toolkit/dom"
+	"github.com/rkosegi/yaml-toolkit/fluent"
 	"github.com/samber/lo"
 )
 
@@ -169,14 +171,14 @@ func (rs *restServer) BulkUpdate(w http.ResponseWriter, r *http.Request, backend
 		}
 		idCol := rs.cfg.Backends[backend].IdColumn(entity)
 		switch input.Mode {
-		case api.DELETE:
+		case api.BulkUpdateModeDELETE:
 			if ids, err = extractIds(input.Objects, idCol); err == nil {
 				err = c.MultiDelete(r.Context(), entity, ids)
 			}
-		case api.UPDATE:
+		case api.BulkUpdateModeUPDATE:
 			err = c.MultiUpdate(r.Context(), entity, input.Objects)
-		case api.REPLACE, api.INSERT:
-			err = c.MultiCreate(r.Context(), entity, input.Mode == api.REPLACE, input.Objects)
+		case api.BulkUpdateModeREPLACE, api.BulkUpdateModeINSERT:
+			err = c.MultiCreate(r.Context(), entity, input.Mode == api.BulkUpdateModeREPLACE, input.Objects)
 		}
 
 		if err != nil {
@@ -209,5 +211,47 @@ func (rs *restServer) QueryNamed(w http.ResponseWriter, r *http.Request, backend
 		} else {
 			out.SendWithStatus(writer, res, http.StatusOK)
 		}
+	})
+}
+
+func (rs *restServer) Mutate(w http.ResponseWriter, r *http.Request, backend api.Backend, entity api.Entity) {
+	rs.handleEntity(w, r, backend, entity, func(c crud.Interface, entity string, writer http.ResponseWriter, req *http.Request) {
+		var (
+			err   error
+			flt   *query.FilterExpressionWrapper
+			input api.MutateRequest
+		)
+		if err = json.NewDecoder(req.Body).Decode(&input); err != nil {
+			out.SendWithStatus(writer, err, http.StatusBadRequest)
+			return
+		}
+
+		if flt, err = fluent.Transform[query.FilterExpressionWrapper](input.Filter, dom.DefaultJsonCodec()); err != nil {
+			out.SendWithStatus(writer, err, http.StatusBadRequest)
+			return
+		}
+
+		switch input.Mode {
+		case api.MutateModeDELETE:
+			err = c.DeleteMatching(r.Context(), entity, flt.AsFilterExpression())
+		case api.MutateModeUPDATE:
+			if input.Object == nil {
+				out.SendWithStatus(w, api.ErrorObject{
+					Message: "UPDATE operation requires object",
+				}, http.StatusBadRequest)
+				return
+			}
+			err = c.UpdateMatching(r.Context(), entity, *input.Object, flt.AsFilterExpression())
+
+		default:
+			out.SendWithStatus(writer, err, http.StatusBadRequest)
+			return
+		}
+
+		if err != nil {
+			out.SendWithStatus(writer, err, http.StatusInternalServerError)
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
 	})
 }
