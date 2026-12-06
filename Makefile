@@ -71,6 +71,7 @@ jsonschema-to-openapi:
 	yq  eval-all '. as $$item ireduce ({}; . * $$item)' -i pkg/api/openapi.yaml .cache/openapi-config-spec.yaml -oyaml
 	yq 'del(.components.schemas.Config.properties.backends.patternProperties)' -i pkg/api/openapi.yaml
 	yq '.components.schemas.BulkUpdateMode.description |= sub("(?m)^\\s*\\n"; "")' -i pkg/api/openapi.yaml
+	yq '.components.schemas.MutateMode.description |= sub("(?m)^\\s*\\n"; "")' -i pkg/api/openapi.yaml
 
 gen: jsonschema-to-openapi
 	go generate pkg/api/api.go

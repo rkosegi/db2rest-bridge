@@ -43,22 +43,40 @@ func (e BackendConfigDriver) Valid() bool {
 
 // Defines values for BulkUpdateMode.
 const (
-	DELETE  BulkUpdateMode = "DELETE"
-	INSERT  BulkUpdateMode = "INSERT"
-	REPLACE BulkUpdateMode = "REPLACE"
-	UPDATE  BulkUpdateMode = "UPDATE"
+	BulkUpdateModeDELETE  BulkUpdateMode = "DELETE"
+	BulkUpdateModeINSERT  BulkUpdateMode = "INSERT"
+	BulkUpdateModeREPLACE BulkUpdateMode = "REPLACE"
+	BulkUpdateModeUPDATE  BulkUpdateMode = "UPDATE"
 )
 
 // Valid indicates whether the value is a known member of the BulkUpdateMode enum.
 func (e BulkUpdateMode) Valid() bool {
 	switch e {
-	case DELETE:
+	case BulkUpdateModeDELETE:
 		return true
-	case INSERT:
+	case BulkUpdateModeINSERT:
 		return true
-	case REPLACE:
+	case BulkUpdateModeREPLACE:
 		return true
-	case UPDATE:
+	case BulkUpdateModeUPDATE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MutateMode.
+const (
+	MutateModeDELETE MutateMode = "DELETE"
+	MutateModeUPDATE MutateMode = "UPDATE"
+)
+
+// Valid indicates whether the value is a known member of the MutateMode enum.
+func (e MutateMode) Valid() bool {
+	switch e {
+	case MutateModeDELETE:
+		return true
+	case MutateModeUPDATE:
 		return true
 	default:
 		return false
@@ -130,6 +148,7 @@ type BulkUpdateMode string
 // BulkUpdateRequest Request object describing bulk operation
 type BulkUpdateRequest struct {
 	// Mode Mode of update:
+	//
 	//
 	//  * `INSERT` - Objects are inserted. Conflicts will cause an error.
 	//  * `REPLACE` - Objects are removed prior to creating if they exists.
@@ -212,6 +231,28 @@ type ErrorObject struct {
 	Message string `json:"message" yaml:"message"`
 }
 
+// MutateMode Mode of mutate:
+//
+//   - `DELETE` - All entity instances matching filter expression are deleted. Conflicts will cause an error.
+//   - `UPDATE` - All entity instances matching filter expression are updated with properties from body.
+//     Body is mandatory.
+type MutateMode string
+
+// MutateRequest Request object describing mutate operation
+type MutateRequest struct {
+	Filter map[string]interface{} `json:"filter" yaml:"filter"`
+
+	// Mode Mode of mutate:
+	//
+	//  * `DELETE` - All entity instances matching filter expression are deleted. Conflicts will cause an error.
+	//  * `UPDATE` - All entity instances matching filter expression are updated with properties from body.
+	//               Body is mandatory.
+	Mode MutateMode `json:"mode" yaml:"mode"`
+
+	// Object Unstructured content, dictionary of string-to-any values.
+	Object *UntypedDto `json:"object,omitempty" yaml:"object,omitempty"`
+}
+
 // NameList List of names, such as backends or entities
 type NameList = []string
 
@@ -290,6 +331,9 @@ type CreateItemJSONRequestBody = UntypedDto
 
 // BulkUpdateJSONRequestBody defines body for BulkUpdate for application/json ContentType.
 type BulkUpdateJSONRequestBody = BulkUpdateRequest
+
+// MutateJSONRequestBody defines body for Mutate for application/json ContentType.
+type MutateJSONRequestBody = MutateRequest
 
 // UpdateItemByIdJSONRequestBody defines body for UpdateItemById for application/json ContentType.
 type UpdateItemByIdJSONRequestBody = UntypedDto
@@ -432,6 +476,30 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /{backend}/{entity}/bulk (the `BulkUpdate` operationId).
 	BulkUpdate(ctx context.Context, backend Backend, entity Entity, body BulkUpdateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MutateWithBody Mutate one or more entity instances
+	//
+	// This operation changes one or more entity instances as one SQL statement.
+	// Scope is limited by filter expression, that corresponds to `WHERE clause`.
+	// Operation could be either `DELETE` or `UPDATE`.
+	// In case of `UPDATE`, input must contain object body.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /{backend}/{entity}/mutate (the `Mutate` operationId).
+	MutateWithBody(ctx context.Context, backend Backend, entity Entity, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// Mutate Mutate one or more entity instances
+	//
+	// This operation changes one or more entity instances as one SQL statement.
+	// Scope is limited by filter expression, that corresponds to `WHERE clause`.
+	// Operation could be either `DELETE` or `UPDATE`.
+	// In case of `UPDATE`, input must contain object body.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /{backend}/{entity}/mutate (the `Mutate` operationId).
+	Mutate(ctx context.Context, backend Backend, entity Entity, body MutateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DeleteItemById Delete entity item by ID
 	//
@@ -608,6 +676,50 @@ func (c *Client) BulkUpdateWithBody(ctx context.Context, backend Backend, entity
 // Corresponds with POST /{backend}/{entity}/bulk (the `BulkUpdate` operationId).
 func (c *Client) BulkUpdate(ctx context.Context, backend Backend, entity Entity, body BulkUpdateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBulkUpdateRequest(c.Server, backend, entity, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MutateWithBody Mutate one or more entity instances
+//
+// This operation changes one or more entity instances as one SQL statement.
+// Scope is limited by filter expression, that corresponds to `WHERE clause`.
+// Operation could be either `DELETE` or `UPDATE`.
+// In case of `UPDATE`, input must contain object body.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /{backend}/{entity}/mutate (the `Mutate` operationId).
+func (c *Client) MutateWithBody(ctx context.Context, backend Backend, entity Entity, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMutateRequestWithBody(c.Server, backend, entity, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// Mutate Mutate one or more entity instances
+//
+// This operation changes one or more entity instances as one SQL statement.
+// Scope is limited by filter expression, that corresponds to `WHERE clause`.
+// Operation could be either `DELETE` or `UPDATE`.
+// In case of `UPDATE`, input must contain object body.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /{backend}/{entity}/mutate (the `Mutate` operationId).
+func (c *Client) Mutate(ctx context.Context, backend Backend, entity Entity, body MutateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMutateRequest(c.Server, backend, entity, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1089,6 +1201,60 @@ func NewBulkUpdateRequestWithBody(server string, backend Backend, entity Entity,
 	return req, nil
 }
 
+// NewMutateRequest calls the generic Mutate builder with application/json body
+func NewMutateRequest(server string, backend Backend, entity Entity, body MutateJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewMutateRequestWithBody(server, backend, entity, "application/json", bodyReader)
+}
+
+// NewMutateRequestWithBody constructs an http.Request for the Mutate method, with any body, and a specified content type
+func NewMutateRequestWithBody(server string, backend Backend, entity Entity, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "backend", backend, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "entity", entity, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/%s/%s/mutate", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteItemByIdRequest constructs an http.Request for the DeleteItemById method
 func NewDeleteItemByIdRequest(server string, backend Backend, entity Entity, id string) (*http.Request, error) {
 	var err error
@@ -1412,6 +1578,30 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /{backend}/{entity}/bulk (the `BulkUpdate` operationId).
 	BulkUpdateWithResponse(ctx context.Context, backend Backend, entity Entity, body BulkUpdateJSONRequestBody, reqEditors ...RequestEditorFn) (*BulkUpdateResponse, error)
+
+	// MutateWithBodyWithResponse Mutate one or more entity instances
+	//
+	// This operation changes one or more entity instances as one SQL statement.
+	// Scope is limited by filter expression, that corresponds to `WHERE clause`.
+	// Operation could be either `DELETE` or `UPDATE`.
+	// In case of `UPDATE`, input must contain object body.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /{backend}/{entity}/mutate (the `Mutate` operationId).
+	MutateWithBodyWithResponse(ctx context.Context, backend Backend, entity Entity, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MutateResponse, error)
+
+	// MutateWithResponse Mutate one or more entity instances
+	//
+	// This operation changes one or more entity instances as one SQL statement.
+	// Scope is limited by filter expression, that corresponds to `WHERE clause`.
+	// Operation could be either `DELETE` or `UPDATE`.
+	// In case of `UPDATE`, input must contain object body.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /{backend}/{entity}/mutate (the `Mutate` operationId).
+	MutateWithResponse(ctx context.Context, backend Backend, entity Entity, body MutateJSONRequestBody, reqEditors ...RequestEditorFn) (*MutateResponse, error)
 
 	// DeleteItemByIdWithResponse Delete entity item by ID
 	//
@@ -1743,6 +1933,47 @@ func (r BulkUpdateResponse) ContentType() string {
 	return ""
 }
 
+type MutateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *ErrorObject
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r MutateResponse) GetJSON500() *ErrorObject {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r MutateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r MutateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r MutateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r MutateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type DeleteItemByIdResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2036,6 +2267,42 @@ func (c *ClientWithResponses) BulkUpdateWithResponse(ctx context.Context, backen
 	return ParseBulkUpdateResponse(rsp)
 }
 
+// MutateWithBodyWithResponse Mutate one or more entity instances
+//
+// This operation changes one or more entity instances as one SQL statement.
+// Scope is limited by filter expression, that corresponds to `WHERE clause`.
+// Operation could be either `DELETE` or `UPDATE`.
+// In case of `UPDATE`, input must contain object body.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /{backend}/{entity}/mutate (the `Mutate` operationId).
+func (c *ClientWithResponses) MutateWithBodyWithResponse(ctx context.Context, backend Backend, entity Entity, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MutateResponse, error) {
+	rsp, err := c.MutateWithBody(ctx, backend, entity, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMutateResponse(rsp)
+}
+
+// MutateWithResponse Mutate one or more entity instances
+//
+// This operation changes one or more entity instances as one SQL statement.
+// Scope is limited by filter expression, that corresponds to `WHERE clause`.
+// Operation could be either `DELETE` or `UPDATE`.
+// In case of `UPDATE`, input must contain object body.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /{backend}/{entity}/mutate (the `Mutate` operationId).
+func (c *ClientWithResponses) MutateWithResponse(ctx context.Context, backend Backend, entity Entity, body MutateJSONRequestBody, reqEditors ...RequestEditorFn) (*MutateResponse, error) {
+	rsp, err := c.Mutate(ctx, backend, entity, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMutateResponse(rsp)
+}
+
 // DeleteItemByIdWithResponse Delete entity item by ID
 //
 // Returns a wrapper object for the known response body format(s).
@@ -2290,6 +2557,41 @@ func ParseBulkUpdateResponse(rsp *http.Response) (*BulkUpdateResponse, error) {
 	return response, nil
 }
 
+// ParseMutateResponse parses an HTTP response from a MutateWithResponse call
+func ParseMutateResponse(rsp *http.Response) (*MutateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &MutateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case rsp.StatusCode == 405:
+		break // No content-type
+
+	case rsp.StatusCode == 409:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest ErrorObject
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseDeleteItemByIdResponse parses an HTTP response from a DeleteItemByIdWithResponse call
 func ParseDeleteItemByIdResponse(rsp *http.Response) (*DeleteItemByIdResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2417,6 +2719,9 @@ type ServerInterface interface {
 	// BulkUpdate Perform bulk update
 	// (POST /{backend}/{entity}/bulk)
 	BulkUpdate(w http.ResponseWriter, r *http.Request, backend Backend, entity Entity)
+	// Mutate Mutate one or more entity instances
+	// (POST /{backend}/{entity}/mutate)
+	Mutate(w http.ResponseWriter, r *http.Request, backend Backend, entity Entity)
 	// DeleteItemById Delete entity item by ID
 	// (DELETE /{backend}/{entity}/{id})
 	DeleteItemById(w http.ResponseWriter, r *http.Request, backend Backend, entity Entity, id string)
@@ -2731,6 +3036,41 @@ func (siw *ServerInterfaceWrapper) BulkUpdate(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// Mutate operation middleware
+func (siw *ServerInterfaceWrapper) Mutate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "backend" -------------
+	var backend Backend
+
+	err = runtime.BindStyledParameterWithOptions("simple", "backend", mux.Vars(r)["backend"], &backend, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "backend", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "entity" -------------
+	var entity Entity
+
+	err = runtime.BindStyledParameterWithOptions("simple", "entity", mux.Vars(r)["entity"], &entity, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "entity", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.Mutate(w, r, backend, entity)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // DeleteItemById operation middleware
 func (siw *ServerInterfaceWrapper) DeleteItemById(w http.ResponseWriter, r *http.Request) {
 
@@ -3036,6 +3376,8 @@ func HandlerWithOptions(si ServerInterface, options GorillaServerOptions) http.H
 
 	r.HandleFunc(options.BaseURL+"/{backend}/{entity}/bulk", wrapper.BulkUpdate).Methods(http.MethodPost)
 
+	r.HandleFunc(options.BaseURL+"/{backend}/{entity}/mutate", wrapper.Mutate).Methods(http.MethodPost)
+
 	r.HandleFunc(options.BaseURL+"/{backend}/entities", wrapper.ListEntities).Methods(http.MethodGet)
 
 	r.HandleFunc(options.BaseURL+"/backends", wrapper.ListBackends).Methods(http.MethodGet)
@@ -3050,71 +3392,76 @@ func HandlerWithOptions(si ServerInterface, options GorillaServerOptions) http.H
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,
