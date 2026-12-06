@@ -48,6 +48,8 @@ type RawInterface interface {
 	// Update updates single entity identified by its key with values provided as map.
 	// This method exists to address limitation of generic API to perform updates by i.e. skipping empty strings.
 	Update(context.Context, string, api.UntypedDto) (*api.UntypedDto, error)
+	// Mutate mutates all entity instances matching provided expression
+	Mutate(context.Context, string, query.FilterExpression, *api.UntypedDto, api.MutateMode) error
 	// BulkUpdate perform multiple mutation operations in one transaction
 	BulkUpdate(context.Context, []api.UntypedDto, api.BulkUpdateMode) error
 	// Query executes named query already defined in server-side configuration and returns result.

@@ -23,6 +23,8 @@ import (
 	"github.com/rkosegi/db2rest-bridge/pkg/api"
 	"github.com/rkosegi/db2rest-bridge/pkg/query"
 	"github.com/rkosegi/db2rest-bridge/pkg/types"
+	"github.com/rkosegi/yaml-toolkit/dom"
+	"github.com/rkosegi/yaml-toolkit/fluent"
 	"github.com/samber/lo"
 )
 
@@ -229,7 +231,7 @@ func (r *rawImpl) BulkUpdate(ctx context.Context, objs []api.UntypedDto, mode ap
 	encObjs := make([]api.UntypedDto, 0)
 	for _, obj := range objs {
 		switch mode {
-		case api.DELETE:
+		case api.BulkUpdateModeDELETE:
 			encObjs = append(encObjs, onlyProps(obj, []string{r.idProp}))
 		default:
 			encObjs = append(encObjs, excludeProps(obj, r.roProps))
@@ -242,6 +244,24 @@ func (r *rawImpl) BulkUpdate(ctx context.Context, objs []api.UntypedDto, mode ap
 		return err
 	}
 	return ensureResponseCode(resp.HTTPResponse, http.StatusOK, resp.Body)
+}
+
+func (r *rawImpl) Mutate(ctx context.Context, entity string, flt query.FilterExpression,
+	body *api.UntypedDto, mode api.MutateMode) error {
+	r.l.DebugContext(ctx, "Mutating instances", "entity", entity, "filter", flt)
+	fltMap, err := fluent.Transform[map[string]any](flt, dom.DefaultJsonCodec())
+	if err != nil {
+		return err
+	}
+	resp, err := r.c.MutateWithResponse(ctx, r.be, r.ent, api.MutateRequest{
+		Filter: *fltMap,
+		Mode:   mode,
+		Object: body,
+	})
+	if err != nil {
+		return err
+	}
+	return ensureResponseCode(resp.HTTPResponse, http.StatusNoContent, resp.Body)
 }
 
 func (r *rawImpl) Delete(ctx context.Context, id string) error {
