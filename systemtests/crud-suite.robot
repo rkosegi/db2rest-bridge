@@ -120,3 +120,27 @@ Bulk Create/Update/Delete
     ${items}                Db2rest.List Items With Predicate    ${MYSQL_DB}     employee    salary    100
     ${size}                 Builtin.Get Length    ${items['data']}
     Builtin.Should Be Equal As Integers      ${size}   0
+
+Mutate Update/Delete
+    [Documentation]         Create 10 employees and set salary for all of them to 30.
+    ...    Then delete them all by salary value.
+    @{items}                Builtin.Create List
+    FOR    ${index}         IN RANGE    0   10
+        &{item}             Builtin.Create Dictionary   name=Employee-${index}  salary=50  department=HR
+        Collections.Append To List   ${items}    ${item}
+    END
+    Db2rest.Bulk Operation  ${MYSQL_DB}     employee    INSERT     ${items}
+    ${items}                Db2rest.List Items With Predicate    ${MYSQL_DB}     employee    salary    50
+    ${size}                 Builtin.Get Length    ${items['data']}
+    Builtin.Should Be Equal As Integers      ${size}   10
+    &{emp}                  Builtin.Create Dictionary   salary=30
+    Builtin.Log             Set salary for every employee with existing salary==50 to new value of 30
+    Db2rest.Update Items With Predicate    ${MYSQL_DB}     employee    ${emp}    salary    50
+    Builtin.Log             Delete each employee with salary==30
+    Db2rest.Delete Items With Predicate    ${MYSQL_DB}     employee    salary    30
+    Builtin.Log             There should be no employee with salary==50
+    ${items}                Db2rest.List Items With Predicate    ${MYSQL_DB}     employee    salary    50
+    ${size}                 Builtin.Get Length    ${items['data']}
+    Builtin.Log             There should be no employee with salary==30
+    ${items}                Db2rest.List Items With Predicate    ${MYSQL_DB}     employee    salary    30
+    ${size}                 Builtin.Get Length    ${items['data']}
