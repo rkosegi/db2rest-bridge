@@ -50,10 +50,14 @@ type Interface interface {
 	Get(ctx context.Context, entity, id string) (api.UntypedDto, error)
 	// Update item by its ID
 	Update(ctx context.Context, entity, id string, body api.UntypedDto) (api.UntypedDto, error)
+	// UpdateMatching updates all items matching provided filter expression
+	UpdateMatching(ctx context.Context, entity string, body api.UntypedDto, flt query.FilterExpression) error
 	// Create creates new item
 	Create(ctx context.Context, entity string, body api.UntypedDto) (api.UntypedDto, error)
 	// Delete deletes item by its ID
 	Delete(ctx context.Context, entity string, id string) error
+	// DeleteMatching deletes all items that match provided filter expression
+	DeleteMatching(ctx context.Context, entity string, flt query.FilterExpression) error
 	// MultiDelete deletes items that has provided ids
 	MultiDelete(ctx context.Context, entity string, ids []any) error
 	// MultiUpdate updates multiple items in one shot
