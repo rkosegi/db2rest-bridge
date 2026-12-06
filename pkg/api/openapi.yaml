@@ -190,6 +190,38 @@ paths:
                 $ref: "#/components/schemas/ErrorObject"
       tags:
         - crud
+  /{backend}/{entity}/mutate:
+    parameters:
+      - $ref: '#/components/parameters/backend'
+      - $ref: '#/components/parameters/entity'
+    post:
+      operationId: mutate
+      summary: Mutate one or more entity instances
+      description: |
+        This operation changes one or more entity instances as one SQL statement.
+        Scope is limited by filter expression, that corresponds to `WHERE clause`.
+        Operation could be either `DELETE` or `UPDATE`.
+        In case of `UPDATE`, input must contain object body.
+      requestBody:
+        description: Operation parameters
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MutateRequest"
+      responses:
+        '204':
+          description: Operation completed successfully
+        '405':
+          description: Update or Delete is not allowed in backend configuration
+        '409':
+          description: Referential integrity error or row is locked
+        '500':
+          description: Unable to complete action
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorObject"
   /{backend}/{entity}/bulk:
     parameters:
       - $ref: '#/components/parameters/backend'
@@ -354,6 +386,7 @@ components:
       description: >
         Mode of update:
 
+
          * `INSERT` - Objects are inserted. Conflicts will cause an error.
          * `REPLACE` - Objects are removed prior to creating if they exists.
                       All primary keys must be present in request.
@@ -375,6 +408,31 @@ components:
           minItems: 1
           items:
             $ref: "#/components/schemas/UntypedDto"
+    MutateMode:
+      type: string
+      enum:
+        - UPDATE
+        - DELETE
+      description: >
+        Mode of mutate:
+
+         * `DELETE` - All entity instances matching filter expression are deleted. Conflicts will cause an error.
+         * `UPDATE` - All entity instances matching filter expression are updated with properties from body.
+                      Body is mandatory.
+    MutateRequest:
+      description: Request object describing mutate operation
+      properties:
+        mode:
+          $ref: "#/components/schemas/MutateMode"
+        object:
+          $ref: "#/components/schemas/UntypedDto"
+        filter:
+          type: object
+          # TODO: this should be query.FilterExpressionWrapper
+          # but there is import cycle
+      required:
+        - mode
+        - filter
     PagedResult:
       description: Paged list of items
       type: object
