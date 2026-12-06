@@ -72,7 +72,7 @@ func newImpl(be *api.BackendConfig, opts ...Opt) Interface {
 
 func (be *impl) Load(c *ttlcache.Cache[string, map[string]*sql.ColumnType], key string) *ttlcache.Item[string, map[string]*sql.ColumnType] {
 	be.l.Debug("loading entity metadata into cache", "entity", key)
-	qry := createSingleSelectQuery(key, be.config.IdColumn(key))
+	qry := makeSelectById(key, be.config.IdColumn(key))
 	be.l.Debug("SQL", "query", qry)
 	rows, err := be.config.DB().Query(qry, "0")
 	if err != nil {
@@ -93,7 +93,7 @@ func (be *impl) Load(c *ttlcache.Cache[string, map[string]*sql.ColumnType], key 
 }
 
 func (be *impl) fetchOneItem(ctx context.Context, entity, id string, retrieve bool) (res api.UntypedDto, err error) {
-	qry := createSingleSelectQuery(entity, be.config.IdColumn(entity))
+	qry := makeSelectById(entity, be.config.IdColumn(entity))
 	be.l.Debug("SQL", "query", qry)
 	rows, err := be.config.DB().QueryContext(ctx, qry, id)
 	if err != nil {
@@ -275,7 +275,7 @@ func (be *impl) Delete(ctx context.Context, entity, id string) (err error) {
 	if !*be.config.Delete {
 		return errDeleteNotAllowed
 	}
-	qry := createSingleDeleteQuery(entity, be.config.IdColumn(entity))
+	qry := makeDeleteByIdQuery(entity, be.config.IdColumn(entity))
 	be.l.Debug("SQL", "query", qry)
 	_, err = be.config.DB().ExecContext(ctx, qry, id)
 	return err
@@ -289,7 +289,7 @@ func (be *impl) Update(ctx context.Context, entity, id string, body api.UntypedD
 	if md != nil {
 		body = remapBody(md, body)
 	}
-	qry, values := createUpdateQuery(entity, be.config.IdColumn(entity), body)
+	qry, values := makeUpdateByIdQuery(entity, be.config.IdColumn(entity), body)
 	values = append(values, id)
 	be.l.Debug("SQL", "query", qry)
 	if _, err := be.config.DB().ExecContext(ctx, qry, values...); err != nil {
@@ -343,7 +343,7 @@ func (be *impl) Create(ctx context.Context, entity string, body api.UntypedDto) 
 	if md != nil {
 		body = remapBody(md, body)
 	}
-	qry, values := createInsertQuery(entity, body)
+	qry, values := makeInsertQuery(entity, body)
 	be.l.Debug("SQL", "query", qry)
 	if res, err = be.config.DB().ExecContext(ctx, qry, values...); err != nil {
 		return nil, err
@@ -365,7 +365,7 @@ func (be *impl) MultiDelete(ctx context.Context, entity string, ids []any) error
 	case ic == 1:
 		return be.Delete(ctx, entity, fmt.Sprintf("%v", ids[0]))
 	default:
-		qry := createMultiDeleteQuery(entity, be.config.IdColumn(entity), ic)
+		qry := makeDeleteByMultiIdQuery(entity, be.config.IdColumn(entity), ic)
 		be.l.Debug("SQL", "query", qry)
 		_, err := be.config.DB().ExecContext(ctx, qry, ids...)
 		return err
@@ -376,7 +376,7 @@ func (be *impl) DeleteMatching(ctx context.Context, entity string, flt query.Fil
 	if !*be.config.Delete {
 		return errDeleteNotAllowed
 	}
-	qry := makeDeleteMatchingQuery(entity, flt.String())
+	qry := makeDeleteByFilterQuery(entity, flt.String())
 	be.l.DebugContext(ctx, "SQL", "query", qry)
 	_, err := be.config.DB().ExecContext(ctx, qry)
 	return err
@@ -402,7 +402,7 @@ func (be *impl) MultiUpdate(ctx context.Context, entity string, objs []api.Untyp
 		if md != nil {
 			obj = remapBody(md, obj)
 		}
-		qry, values := createUpdateQuery(entity, idCol, obj)
+		qry, values := makeUpdateByIdQuery(entity, idCol, obj)
 		values = append(values, id)
 		be.l.Debug("SQL", "query", qry)
 		if _, err = tx.ExecContext(ctx, qry, values...); err != nil {
@@ -421,7 +421,7 @@ func (be *impl) UpdateMatching(ctx context.Context, entity string, obj api.Untyp
 	if md != nil {
 		obj = remapBody(md, obj)
 	}
-	qry, values := makeUpdateMatchingQuery(entity, obj, flt.String())
+	qry, values := makeUpdateByFilterQuery(entity, obj, flt.String())
 	be.l.Debug("SQL", "query", qry)
 	_, err := be.config.DB().ExecContext(ctx, qry, values...)
 	return err
@@ -450,9 +450,9 @@ func (be *impl) MultiCreate(ctx context.Context, entity string, replace bool, ob
 			values []any
 		)
 		if replace {
-			qry, values = createReplaceQuery(entity, obj)
+			qry, values = makeReplaceQuery(entity, obj)
 		} else {
-			qry, values = createInsertQuery(entity, obj)
+			qry, values = makeInsertQuery(entity, obj)
 		}
 
 		be.l.Debug("SQL", "query", qry)

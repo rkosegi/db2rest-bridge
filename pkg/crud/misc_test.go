@@ -19,6 +19,7 @@ package crud
 import (
 	"testing"
 
+	"github.com/rkosegi/db2rest-bridge/pkg/query"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -31,26 +32,55 @@ var (
 	testId  = "id"
 )
 
-func TestCreateUpdateQuery(t *testing.T) {
-	sql, vals := createUpdateQuery(testEnt, "ent_id", testBody)
-	assert.Equal(t, "UPDATE `myentity` SET `age` = ?, `name` = ? WHERE `ent_id` = ? LIMIT 1", sql)
-	assert.NotNil(t, vals)
-	assert.Equal(t, 30, vals[0])
-	assert.Equal(t, "my-name", vals[1])
+func TestUpdateQuery(t *testing.T) {
+	t.Run("by single id", func(t *testing.T) {
+		sql, vals := makeUpdateByIdQuery(testEnt, "ent_id", testBody)
+		assert.Equal(t, "UPDATE `myentity` SET `age` = ?, `name` = ? WHERE `ent_id` = ? LIMIT 1", sql)
+		assert.NotNil(t, vals)
+		assert.Equal(t, 30, vals[0])
+		assert.Equal(t, "my-name", vals[1])
+	})
+	t.Run("by filter", func(t *testing.T) {
+		sql, vals := makeUpdateByFilterQuery(testEnt, testBody, "age > 5")
+		assert.NotNil(t, vals)
+		assert.Equal(t, "UPDATE `myentity` SET `age` = ?, `name` = ? WHERE age > 5", sql)
+	})
 }
 
-func TestCreateInsertQuery(t *testing.T) {
-	sql, vals := createInsertQuery(testEnt, testBody)
-	assert.Equal(t, "INSERT INTO `myentity` (`age`,`name`) VALUES(?,?)", sql)
-	assert.NotNil(t, vals)
+func TestInsertOrReplaceQuery(t *testing.T) {
+	t.Run("insert", func(t *testing.T) {
+		sql, vals := makeInsertQuery(testEnt, testBody)
+		assert.Equal(t, "INSERT INTO `myentity` (`age`,`name`) VALUES(?,?)", sql)
+		assert.NotNil(t, vals)
+	})
+	t.Run("replace", func(t *testing.T) {
+		sql, vals := makeReplaceQuery(testEnt, testBody)
+		assert.Equal(t, "REPLACE INTO `myentity` (`age`,`name`) VALUES(?,?)", sql)
+		assert.NotNil(t, vals)
+	})
 }
 
-func TestCreateDeleteQuery(t *testing.T) {
-	sql := createSingleDeleteQuery(testEnt, testId)
-	assert.Equal(t, "DELETE FROM `myentity` WHERE `id` = ? LIMIT 1", sql)
+func TestDeleteQuery(t *testing.T) {
+	t.Run("by id", func(t *testing.T) {
+		sql := makeDeleteByIdQuery(testEnt, testId)
+		assert.Equal(t, "DELETE FROM `myentity` WHERE `id` = ? LIMIT 1", sql)
+	})
+	t.Run("by multiple id", func(t *testing.T) {
+		sql := makeDeleteByMultiIdQuery(testEnt, testId, 3)
+		assert.Equal(t, "DELETE FROM `myentity` WHERE `id` IN (?,?,?)", sql)
+	})
+	t.Run("by filter", func(t *testing.T) {
+		sql := makeDeleteByFilterQuery(testEnt, (&query.FilterExpressionWrapper{
+			Un: &query.FilterUnExpression{
+				Name: testId,
+				Op:   string(query.OpIsNotNull),
+			},
+		}).AsFilterExpression().String())
+		assert.Equal(t, "DELETE FROM `myentity` WHERE id IS NOT NULL", sql)
+	})
 }
 
-func TestCreateSingleSelectQuery(t *testing.T) {
-	sql := createSingleSelectQuery(testEnt, testId)
+func TestSelectQuery(t *testing.T) {
+	sql := makeSelectById(testEnt, testId)
 	assert.Equal(t, "SELECT * FROM `myentity` WHERE `id` = ? LIMIT 1", sql)
 }

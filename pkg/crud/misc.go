@@ -25,6 +25,10 @@ import (
 	"github.com/samber/lo"
 )
 
+const (
+	sqlWhereFragment = "WHERE "
+)
+
 func mapValue(ct *sql.ColumnType, val any) any {
 	switch ct.DatabaseTypeName() {
 	case "DATETIME", "TIMESTAMP":
@@ -77,15 +81,15 @@ func mapEntity(rows *sql.Rows, columns []string, columnTypes []*sql.ColumnType) 
 	return res, nil
 }
 
-func createReplaceQuery(entity string, body api.UntypedDto) (string, []any) {
-	return createInsertOrReplaceQuery("REPLACE", entity, body)
+func makeReplaceQuery(entity string, body api.UntypedDto) (string, []any) {
+	return makeInsertOrReplaceQuery("REPLACE", entity, body)
 }
 
-func createInsertQuery(entity string, body api.UntypedDto) (string, []any) {
-	return createInsertOrReplaceQuery("INSERT", entity, body)
+func makeInsertQuery(entity string, body api.UntypedDto) (string, []any) {
+	return makeInsertOrReplaceQuery("INSERT", entity, body)
 }
 
-func createInsertOrReplaceQuery(verb, entity string, body api.UntypedDto) (string, []any) {
+func makeInsertOrReplaceQuery(verb, entity string, body api.UntypedDto) (string, []any) {
 	sb := strings.Builder{}
 	csb := strings.Builder{}
 	vsb := strings.Builder{}
@@ -99,7 +103,7 @@ func createInsertOrReplaceQuery(verb, entity string, body api.UntypedDto) (strin
 	values := make([]any, 0)
 	csb.WriteRune('(')
 	vsb.WriteString(" VALUES(")
-	for i := 0; i < colCount; i++ {
+	for i := range colCount {
 		col := cols[i]
 		csb.WriteRune('`')
 		csb.WriteString(col)
@@ -118,15 +122,15 @@ func createInsertOrReplaceQuery(verb, entity string, body api.UntypedDto) (strin
 	return sb.String(), values
 }
 
-func createUpdateQuery(entity, idColumn string, body api.UntypedDto) (string, []any) {
+func makeUpdateByIdQuery(entity, idColumn string, body api.UntypedDto) (string, []any) {
 	sb, values := makeUpdateQuery(entity, body)
-	sb.WriteString(createSingleItemFilter(idColumn))
+	sb.WriteString(makeByIdFilter(idColumn))
 	return sb.String(), values
 }
 
-func makeUpdateMatchingQuery(entity string, body api.UntypedDto, filter string) (string, []any) {
+func makeUpdateByFilterQuery(entity string, body api.UntypedDto, filter string) (string, []any) {
 	sb, values := makeUpdateQuery(entity, body)
-	sb.WriteString("WHERE ")
+	sb.WriteString(sqlWhereFragment)
 	sb.WriteString(filter)
 	return sb.String(), values
 }
@@ -142,7 +146,7 @@ func makeUpdateQuery(entity string, body api.UntypedDto) (*strings.Builder, []an
 	slices.Sort(cols)
 	colCount := len(cols)
 	values := make([]any, 0)
-	for i := 0; i < colCount; i++ {
+	for i := range colCount {
 		col := cols[i]
 		sb.WriteRune('`')
 		sb.WriteString(col)
@@ -156,7 +160,8 @@ func makeUpdateQuery(entity string, body api.UntypedDto) (*strings.Builder, []an
 	return &sb, values
 }
 
-func createDeleteQueryPrefix(entity string) string {
+// makeDeleteQueryPrefix generates `DELETE FROM <entity> `
+func makeDeleteQueryPrefix(entity string) string {
 	sb := strings.Builder{}
 	sb.WriteString("DELETE FROM `")
 	sb.WriteString(entity)
@@ -164,44 +169,44 @@ func createDeleteQueryPrefix(entity string) string {
 	return sb.String()
 }
 
-// createSingleDeleteQuery generates `DELETE FROM <entity> WHERE <id> = ? LIMIT 1` query
-func createSingleDeleteQuery(entity, idColumn string) string {
+// makeDeleteByIdQuery generates `DELETE FROM <entity> WHERE <id> = ? LIMIT 1` query
+func makeDeleteByIdQuery(entity, idColumn string) string {
 	sb := strings.Builder{}
-	sb.WriteString(createDeleteQueryPrefix(entity))
-	sb.WriteString(createSingleItemFilter(idColumn))
+	sb.WriteString(makeDeleteQueryPrefix(entity))
+	sb.WriteString(makeByIdFilter(idColumn))
 	return sb.String()
 }
 
-// makeDeleteMatchingQuery generates `DELETE FROM <entity> WHERE <filter>` query
-func makeDeleteMatchingQuery(entity, filter string) string {
+// makeDeleteByFilterQuery generates `DELETE FROM <entity> WHERE <filter>` query
+func makeDeleteByFilterQuery(entity, filter string) string {
 	sb := strings.Builder{}
-	sb.WriteString(createDeleteQueryPrefix(entity))
-	sb.WriteString(`WHERE `)
+	sb.WriteString(makeDeleteQueryPrefix(entity))
+	sb.WriteString(sqlWhereFragment)
 	sb.WriteString(filter)
 	return sb.String()
 }
 
-// createMultiDeleteQuery generates `DELETE FROM <entity> WHERE <id> IN (?,?,?....?)` query.
+// makeDeleteByMultiIdQuery generates `DELETE FROM <entity> WHERE <id> IN (?,?,?....?)` query.
 // idsCount should be > 1
-func createMultiDeleteQuery(entity, idColumn string, idsCount int) string {
+func makeDeleteByMultiIdQuery(entity, idColumn string, idsCount int) string {
 	sb := strings.Builder{}
-	sb.WriteString(createDeleteQueryPrefix(entity))
-	sb.WriteString(createMultiItemFilter(idColumn, idsCount))
+	sb.WriteString(makeDeleteQueryPrefix(entity))
+	sb.WriteString(makeMultiIdFilter(idColumn, idsCount))
 	return sb.String()
 }
 
-func createSingleSelectQuery(entity, idColumn string) string {
+func makeSelectById(entity, idColumn string) string {
 	sb := strings.Builder{}
 	sb.WriteString("SELECT * FROM `")
 	sb.WriteString(entity)
 	sb.WriteString("` ")
-	sb.WriteString(createSingleItemFilter(idColumn))
+	sb.WriteString(makeByIdFilter(idColumn))
 	return sb.String()
 }
 
-func createSingleItemFilter(idColumn string) string {
+func makeByIdFilter(idColumn string) string {
 	sb := strings.Builder{}
-	sb.WriteString("WHERE ")
+	sb.WriteString(sqlWhereFragment)
 	sb.WriteRune('`')
 	sb.WriteString(idColumn)
 	sb.WriteRune('`')
@@ -210,12 +215,12 @@ func createSingleItemFilter(idColumn string) string {
 	return sb.String()
 }
 
-// createMultiItemFilter generates `WHERE <id> IN (?,?,...?)` filter.
-// caller must ensure that idsCount > 1, either by falling back to createSingleItemFilter for (idsCount==1) or
+// makeMultiIdFilter generates `WHERE <id> IN (?,?,...?)` filter.
+// caller must ensure that idsCount > 1, either by falling back to makeByIdFilter for (idsCount==1) or
 // by reporting error.
-func createMultiItemFilter(idColumn string, idsCount int) string {
+func makeMultiIdFilter(idColumn string, idsCount int) string {
 	sb := strings.Builder{}
-	sb.WriteString("WHERE ")
+	sb.WriteString(sqlWhereFragment)
 	sb.WriteRune('`')
 	sb.WriteString(idColumn)
 	sb.WriteRune('`')
