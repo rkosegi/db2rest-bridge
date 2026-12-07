@@ -37,7 +37,7 @@ func (i *imCrud[T]) Api() dba.ClientWithResponsesInterface {
 
 type imRawImpl struct{}
 
-func (i *imRawImpl) Mutate(context.Context, string, query.FilterExpression, *dba.UntypedDto, dba.MutateMode) error {
+func (i *imRawImpl) Mutate(context.Context, query.FilterExpression, *dba.UntypedDto, dba.MutateMode) error {
 	panic("implement me")
 }
 
