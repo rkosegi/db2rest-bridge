@@ -246,9 +246,8 @@ func (r *rawImpl) BulkUpdate(ctx context.Context, objs []api.UntypedDto, mode ap
 	return ensureResponseCode(resp.HTTPResponse, http.StatusOK, resp.Body)
 }
 
-func (r *rawImpl) Mutate(ctx context.Context, entity string, flt query.FilterExpression,
-	body *api.UntypedDto, mode api.MutateMode) error {
-	r.l.DebugContext(ctx, "Mutating instances", "entity", entity, "filter", flt)
+func (r *rawImpl) Mutate(ctx context.Context, flt query.FilterExpression, body *api.UntypedDto, mode api.MutateMode) error {
+	r.l.DebugContext(ctx, "Mutating instances", "filter", flt)
 	fltMap, err := fluent.Transform[map[string]any](flt, dom.DefaultJsonCodec())
 	if err != nil {
 		return err
