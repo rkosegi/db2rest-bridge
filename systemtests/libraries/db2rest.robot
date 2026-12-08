@@ -87,6 +87,16 @@ Get Server Version
     RequestsLibrary.Status Should Be    200    ${response}
     RETURN              ${response.json()}
 
+Run Server
+    [Documentation]         Run server
+    [Arguments]             ${logs}=logs    ${cov}=coverage
+    Builtin.Log             Starting server ${SUITE_ID}
+    Process.Start Process   ./dist/db2rest-cov server --log-level debug --config ${APP_CONFIG}
+    ...                     cwd=.    alias=Server   shell=True
+    ...                     stdout=${logs}/app-${SUITE_ID}.log
+    ...                     stderr=${logs}/app-${SUITE_ID}.err
+    ...                     env:GOCOVERDIR=${cov}
+
 Run CLI
     [Documentation]     Run a CLI
     [Arguments]         ${id}   ${args}

@@ -44,10 +44,7 @@ Setup
     ${config}                   Db2rest.Merge Recursive     ${baseConfig}   ${extra}
     Db2rest.Write To Yaml       ${APP_CONFIG}   ${config}
     Db2rest.Init Session
-    Builtin.Log                 Starting server ${SUITE_ID}
-    Process.Start Process       go run pkg/cli/main.go server --log-level debug --config ${APP_CONFIG}
-    ...                         cwd=.    alias=Server   shell=True
-    ...                         stdout=.cache/systemtests/app-${SUITE_ID}.log  stderr=.cache/systemtests/app-${SUITE_ID}.err
+    Db2rest.Run Server          .cache/systemtests    .cache/cov/it
     MySQL.Write Config          ${MYSQL_CNF_FILE}     ${MYSQL_HOST}   ${MYSQL_DDL_USER}     ${MYSQL_DDL_PASS}   ${MYSQL_DB}
     MySQL.Run client            ${MYSQL_CNF_FILE}     ${DDL_DROP}     drop
     MySQL.Run client            ${MYSQL_CNF_FILE}     ${DDL_CREATE}     create
@@ -57,6 +54,7 @@ Setup
 Teardown
     [Documentation]             Tear down this suite
     MySQL.Run client            ${MYSQL_CNF_FILE}     ${DDL_DROP}   delete
+    Process.Terminate Process    Server
     Process.Terminate All Processes    kill=True
     RequestsLibrary.Delete All Sessions
     Builtin.Log Variables

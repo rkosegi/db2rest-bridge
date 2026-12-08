@@ -62,7 +62,16 @@ lint:
 	pre-commit run --all-files
 
 test:
-	go test $$(go list ./... | grep -v /api | grep -v /types) -coverprofile=coverage.out
+	test -d .cache/cov/ut || mkdir -p .cache/cov/ut
+	go test -race -cover -covermode=atomic -coverpkg=./... ./... \
+            -args -test.gocoverdir="$(PWD)/.cache/cov/ut"
+
+merge-cov:
+	rm -fr .cache/cov/merged
+	mkdir -p .cache/cov/merged
+	go tool covdata percent -i=.cache/cov/ut,.cache/cov/it
+	go tool covdata merge -i=.cache/cov/ut,.cache/cov/it -o .cache/cov/merged
+	go tool covdata textfmt -i=.cache/cov/merged -o coverage.out
 
 jsonschema-to-openapi:
 	test -d .cache || mkdir .cache
@@ -81,8 +90,13 @@ prepare:
 	. .venv/bin/activate
 	pip install pre-commit robotframework==7.4.1 robotframework-jsonlibrary==0.5 robotframework-requests==0.9.7
 
+clean:
+	rm -fr .cache/*
+
 it:
-	rm -f .cache/systemtests/*.log   .cache/systemtests/*.err
+	rm -fr .cache/systemtests/*.log .cache/systemtests/*.err .cache/cov/it
+	mkdir -p .cache/cov/it
+	go build -cover -covermode=atomic  -coverpkg=./... -ldflags "$(LDFLAGS)" -o dist/db2rest-cov pkg/cli/main.go
 	python3 -m robot --outputdir .cache/systemtests systemtests/*-suite.robot
 
 run:
