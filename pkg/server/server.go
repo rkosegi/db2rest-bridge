@@ -83,7 +83,7 @@ var (
 				if be.Status != 0 {
 					w.WriteHeader(be.Status)
 				}
-				_, _ = w.Write([]byte(fmt.Sprintf("%v", err)))
+				_, _ = fmt.Fprintf(w, "%v", err)
 				return true
 			}
 			return false
@@ -146,7 +146,7 @@ func (rs *restServer) Run(ctx context.Context) (err error) {
 				start := time.Now()
 				if parts := strings.SplitN(p, "/", 3); len(parts) > 1 {
 					httpDuration.WithLabelValues(parts[0], parts[1], req.Method,
-						strconv.Itoa(resp.Status())).Observe(start.Sub(time.Now()).Seconds())
+						strconv.Itoa(resp.Status())).Observe(time.Until(start).Seconds())
 					if req.ContentLength > 0 {
 						httpRequestBytes.WithLabelValues(parts[0], parts[1], req.Method,
 							strconv.Itoa(resp.Status())).Add(float64(req.ContentLength))

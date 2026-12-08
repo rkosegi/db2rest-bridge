@@ -77,15 +77,15 @@ func FilterExpressionAsPredicate[T any](fe query.FilterExpression, item *T) bool
 	if fe == nil {
 		return true
 	}
-	switch fe.(type) {
+	switch fe := fe.(type) {
 	case query.InExpression:
-		return InExpressionAsPredicate(fe.(query.InExpression), item)
+		return InExpressionAsPredicate(fe, item)
 	case query.SimpleExpression:
-		return SimpleExpressionPredicate[T](fe.(query.SimpleExpression), item)
+		return SimpleExpressionPredicate[T](fe, item)
 	case query.NotExpression:
-		return NotExpressionAsPredicate(fe.(query.NotExpression), item)
+		return NotExpressionAsPredicate(fe, item)
 	case query.JunctionExpression:
-		return JunctionExpressionPredicate[T](fe.(query.JunctionExpression), item)
+		return JunctionExpressionPredicate[T](fe, item)
 	default:
 		panic("unsupported filter expression: " + fe.String())
 	}

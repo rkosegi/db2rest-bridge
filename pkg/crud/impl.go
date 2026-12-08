@@ -359,10 +359,10 @@ func (be *impl) MultiDelete(ctx context.Context, entity string, ids []any) error
 	if !*be.config.Delete {
 		return errDeleteNotAllowed
 	}
-	switch ic := len(ids); {
-	case ic == 0:
+	switch ic := len(ids); ic {
+	case 0:
 		return errNoObj
-	case ic == 1:
+	case 1:
 		return be.Delete(ctx, entity, fmt.Sprintf("%v", ids[0]))
 	default:
 		qry := makeDeleteByMultiIdQuery(entity, be.config.IdColumn(entity), ic)
