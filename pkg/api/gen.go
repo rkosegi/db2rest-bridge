@@ -31,16 +31,6 @@ const (
 	Mysql BackendConfigDriver = "mysql"
 )
 
-// Valid indicates whether the value is a known member of the BackendConfigDriver enum.
-func (e BackendConfigDriver) Valid() bool {
-	switch e {
-	case Mysql:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for BulkUpdateMode.
 const (
 	BulkUpdateModeDELETE  BulkUpdateMode = "DELETE"
@@ -49,39 +39,11 @@ const (
 	BulkUpdateModeUPDATE  BulkUpdateMode = "UPDATE"
 )
 
-// Valid indicates whether the value is a known member of the BulkUpdateMode enum.
-func (e BulkUpdateMode) Valid() bool {
-	switch e {
-	case BulkUpdateModeDELETE:
-		return true
-	case BulkUpdateModeINSERT:
-		return true
-	case BulkUpdateModeREPLACE:
-		return true
-	case BulkUpdateModeUPDATE:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for MutateMode.
 const (
 	MutateModeDELETE MutateMode = "DELETE"
 	MutateModeUPDATE MutateMode = "UPDATE"
 )
-
-// Valid indicates whether the value is a known member of the MutateMode enum.
-func (e MutateMode) Valid() bool {
-	switch e {
-	case MutateModeDELETE:
-		return true
-	case MutateModeUPDATE:
-		return true
-	default:
-		return false
-	}
-}
 
 // BackendConfig defines model for BackendConfig.
 type BackendConfig struct {
