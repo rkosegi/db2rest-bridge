@@ -17,6 +17,10 @@ limitations under the License.
 package main
 
 import (
+	"context"
+	"os/signal"
+	"syscall"
+
 	"github.com/rkosegi/db2rest-bridge/pkg/cmd/client"
 	"github.com/rkosegi/db2rest-bridge/pkg/cmd/server"
 	"github.com/rkosegi/db2rest-bridge/pkg/cmd/version"
@@ -24,12 +28,15 @@ import (
 )
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	cmd := cobra.Command{}
 	cmd.AddCommand(client.New())
 	cmd.AddCommand(server.New())
 	cmd.AddCommand(version.New())
 
-	if err := cmd.Execute(); err != nil {
+	if err := cmd.ExecuteContext(ctx); err != nil {
 		panic(err)
 	}
 }

@@ -17,6 +17,7 @@ limitations under the License.
 package server
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -39,12 +40,12 @@ func New() *cobra.Command {
 			if cfgFile == "" {
 				return errors.New("must specify config file (--config)")
 			}
-
 			l = xc.Logger()
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var err error
+			l.DebugContext(cmd.Context(), "loading configuration", "config-file", cfgFile)
 			cfg := fluent.NewConfigHelper[api.Config]().Load(cfgFile).Result()
 			if err = cfg.CheckAndNormalize(); err != nil {
 				return err
@@ -53,7 +54,16 @@ func New() *cobra.Command {
 			defer func(srv server.Interface) {
 				_ = srv.Close()
 			}(srv)
-			if err = srv.Run(cmd.Context()); err != nil && !errors.Is(err, http.ErrServerClosed) {
+
+			if err = srv.Run(cmd.Context()); err != nil {
+				if errors.Is(err, http.ErrServerClosed) {
+					l.Debug("server shutdown")
+					return nil
+				}
+				if errors.Is(err, context.Canceled) {
+					l.Debug("program execution cancelled")
+					return nil
+				}
 				return err
 			}
 			return nil
