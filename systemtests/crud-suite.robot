@@ -63,6 +63,12 @@ Verify backend exists
     ${backends}             db2rest.List Configured Backends
     Builtin.Should Contain  ${backends}     ${MYSQL_DB}
 
+Verify entities exists in the backend
+    [Documentation]         Check if all necessary entities are present in the backend
+    ${entities}             db2rest.List Entities     ${MYSQL_DB}
+    Builtin.Should Contain  ${entities}     employee
+    Builtin.Should Contain  ${entities}     employee_property
+
 Create/Update/Delete single item
     [Documentation]         Create single item and verify it exists. Then perform update/delete.
     &{emp}                  Builtin.Create Dictionary   name=Alice  salary=500  department=HR
@@ -80,6 +86,7 @@ Create same item twice should fail
     [Documentation]         Attempt to create item with same primary key should fail for second call
     &{emp}                  Builtin.Create Dictionary   name=Charlie  id=100      salary=500  department=HR
     ${item}                 Db2rest.Create Item And Expect Status     ${MYSQL_DB}     employee    ${emp}    201
+    Db2rest.Exist Item By Id    ${MYSQL_DB}     employee    100
     ${item}                 Db2rest.Create Item And Expect Status     ${MYSQL_DB}     employee    ${emp}    409
 
 Create item with missing properties should fail

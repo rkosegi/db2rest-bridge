@@ -189,6 +189,14 @@ List Simple
     RequestsLibrary.Status Should Be    200    ${response}
     RETURN              ${response.json()}
 
+List Entities
+    [Documentation]     List existing entities in the backend
+    [Arguments]         ${backend}
+    ${uri}              String.Format String    /{}/_entities/    ${backend}
+    ${response}         REST Get    ${uri}
+    RequestsLibrary.Status Should Be    200    ${response}
+    RETURN              ${response.json()}
+
 Get Item By Id
     [Documentation]     Retrieves item by ID
     [Arguments]         ${backend}    ${entity}    ${id}
@@ -196,6 +204,14 @@ Get Item By Id
     ${response}         REST Get    ${uri}
     RequestsLibrary.Status Should Be    200    ${response}
     RETURN              ${response.json()}
+
+Exist Item By Id
+    [Documentation]     Check if item exists by ID
+    [Arguments]         ${backend}    ${entity}    ${id}
+    ${uri}              String.Format String    /{}/{}/{}    ${backend}  ${entity}    ${id}
+    ${response}         REST Head    ${uri}
+    RequestsLibrary.Status Should Be    204    ${response}
+    RETURN              ${response}
 
 Update Item By Id
     [Documentation]     Update item by ID
@@ -223,6 +239,12 @@ REST Get
     [Documentation]     Make a GET call and return response as a dictionary
     [Arguments]         ${uri}
     ${result}           RequestsLibrary.Get On Session    alias=client    url=${uri}
+    RETURN              ${result}
+
+REST Head
+    [Documentation]     Make a HEAD call and return response as a dictionary
+    [Arguments]         ${uri}
+    ${result}           RequestsLibrary.Head On Session    alias=client    url=${uri}
     RETURN              ${result}
 
 REST Post

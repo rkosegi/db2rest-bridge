@@ -61,6 +61,11 @@ Teardown
 
 
 *** Test Cases ***
+Verify entities exists in the backend
+    [Documentation]         Check if all necessary entities are present in the backend
+    ${entities}             db2rest.List Entities     ${MYSQL_DB}
+    Builtin.Should Contain  ${entities}     country
+    Builtin.Should Contain  ${entities}     city
 
 Verify Page Size Limit Does Not Apply When Unspecified By Caller
     ${items}                List Simple     demo    country
