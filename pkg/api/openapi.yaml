@@ -22,17 +22,11 @@ info:
     url: https://www.apache.org/licenses/LICENSE-2.0.html
   version: v1.0.0
 servers:
-  - url: '{protocol}://{host}:{port}/api/v1'
+  - url: '{url}'
     variables:
-      host:
-        default: localhost
-        description: Hostname of API server.
-      port:
-        default: '22001'
-        description: Port on which API server is listening.
-      protocol:
-        default: http
-        description: The protocol for accessing the API.
+      url:
+        default: http://localhost:22001/api/v1
+        description: API endpoint
 tags:
   - name: backend
     description: Backend related operations
@@ -40,6 +34,8 @@ tags:
     description: Entity related operations
   - name: crud
     description: CRUD operations
+  - name: transaction
+    description: Operations that runs in single transaction
   - name: info
     description: Informational operations
 paths:
@@ -57,7 +53,7 @@ paths:
       operationId: listBackends
       tags:
         - backend
-  /{backend}/entities:
+  /{backend}/_entities/:
     get:
       summary: List all known entities within backend
       description: Get list of known entities within given backend
@@ -222,6 +218,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorObject"
+      tags:
+        - crud
   /{backend}/{entity}/bulk:
     parameters:
       - $ref: '#/components/parameters/backend'

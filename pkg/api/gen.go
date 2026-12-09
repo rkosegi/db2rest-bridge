@@ -388,6 +388,13 @@ type ClientInterface interface {
 	// Corresponds with GET /version (the `GetVersionInfo` operationId).
 	GetVersionInfo(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ListEntities List all known entities within backend
+	//
+	// Get list of known entities within given backend.
+	//
+	// Corresponds with GET /{backend}/_entities/ (the `ListEntities` operationId).
+	ListEntities(ctx context.Context, backend Backend, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// QueryNamed Execute named query and return the result set
 	//
 	// Run previously-crafted query on the server and return results.
@@ -396,13 +403,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /{backend}/_query/{name} (the `QueryNamed` operationId).
 	QueryNamed(ctx context.Context, backend Backend, name string, params *QueryNamedParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListEntities List all known entities within backend
-	//
-	// Get list of known entities within given backend.
-	//
-	// Corresponds with GET /{backend}/entities (the `ListEntities` operationId).
-	ListEntities(ctx context.Context, backend Backend, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListItems List entity items
 	//
@@ -527,15 +527,13 @@ func (c *Client) GetVersionInfo(ctx context.Context, reqEditors ...RequestEditor
 	return c.Client.Do(req)
 }
 
-// QueryNamed Execute named query and return the result set
+// ListEntities List all known entities within backend
 //
-// Run previously-crafted query on the server and return results.
-// Saved queries should not contain any paging statement as those are provided
-// based on `page-offset` and `page-size` parameter.
+// Get list of known entities within given backend.
 //
-// Corresponds with GET /{backend}/_query/{name} (the `QueryNamed` operationId).
-func (c *Client) QueryNamed(ctx context.Context, backend Backend, name string, params *QueryNamedParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewQueryNamedRequest(c.Server, backend, name, params)
+// Corresponds with GET /{backend}/_entities/ (the `ListEntities` operationId).
+func (c *Client) ListEntities(ctx context.Context, backend Backend, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListEntitiesRequest(c.Server, backend)
 	if err != nil {
 		return nil, err
 	}
@@ -546,13 +544,15 @@ func (c *Client) QueryNamed(ctx context.Context, backend Backend, name string, p
 	return c.Client.Do(req)
 }
 
-// ListEntities List all known entities within backend
+// QueryNamed Execute named query and return the result set
 //
-// Get list of known entities within given backend.
+// Run previously-crafted query on the server and return results.
+// Saved queries should not contain any paging statement as those are provided
+// based on `page-offset` and `page-size` parameter.
 //
-// Corresponds with GET /{backend}/entities (the `ListEntities` operationId).
-func (c *Client) ListEntities(ctx context.Context, backend Backend, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListEntitiesRequest(c.Server, backend)
+// Corresponds with GET /{backend}/_query/{name} (the `QueryNamed` operationId).
+func (c *Client) QueryNamed(ctx context.Context, backend Backend, name string, params *QueryNamedParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewQueryNamedRequest(c.Server, backend, name, params)
 	if err != nil {
 		return nil, err
 	}
@@ -825,6 +825,40 @@ func NewGetVersionInfoRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListEntitiesRequest constructs an http.Request for the ListEntities method
+func NewListEntitiesRequest(server string, backend Backend) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "backend", backend, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/%s/_entities/", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewQueryNamedRequest constructs an http.Request for the QueryNamed method
 func NewQueryNamedRequest(server string, backend Backend, name string, params *QueryNamedParams) (*http.Request, error) {
 	var err error
@@ -907,40 +941,6 @@ func NewQueryNamedRequest(server string, backend Backend, name string, params *Q
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
 		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewListEntitiesRequest constructs an http.Request for the ListEntities method
-func NewListEntitiesRequest(server string, backend Backend) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "backend", backend, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/%s/entities", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -1484,6 +1484,15 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /version (the `GetVersionInfo` operationId).
 	GetVersionInfoWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetVersionInfoResponse, error)
 
+	// ListEntitiesWithResponse List all known entities within backend
+	//
+	// Get list of known entities within given backend.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /{backend}/_entities/ (the `ListEntities` operationId).
+	ListEntitiesWithResponse(ctx context.Context, backend Backend, reqEditors ...RequestEditorFn) (*ListEntitiesResponse, error)
+
 	// QueryNamedWithResponse Execute named query and return the result set
 	//
 	// Run previously-crafted query on the server and return results.
@@ -1494,15 +1503,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /{backend}/_query/{name} (the `QueryNamed` operationId).
 	QueryNamedWithResponse(ctx context.Context, backend Backend, name string, params *QueryNamedParams, reqEditors ...RequestEditorFn) (*QueryNamedResponse, error)
-
-	// ListEntitiesWithResponse List all known entities within backend
-	//
-	// Get list of known entities within given backend.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /{backend}/entities (the `ListEntities` operationId).
-	ListEntitiesWithResponse(ctx context.Context, backend Backend, reqEditors ...RequestEditorFn) (*ListEntitiesResponse, error)
 
 	// ListItemsWithResponse List entity items
 	//
@@ -1683,6 +1683,47 @@ func (r GetVersionInfoResponse) ContentType() string {
 	return ""
 }
 
+type ListEntitiesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *NameList
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListEntitiesResponse) GetJSON200() *NameList {
+	return r.JSON200
+}
+
+// GetBody returns the raw response body bytes
+func (r ListEntitiesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListEntitiesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListEntitiesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListEntitiesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type QueryNamedResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -1725,47 +1766,6 @@ func (r QueryNamedResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r QueryNamedResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type ListEntitiesResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *NameList
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ListEntitiesResponse) GetJSON200() *NameList {
-	return r.JSON200
-}
-
-// GetBody returns the raw response body bytes
-func (r ListEntitiesResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r ListEntitiesResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ListEntitiesResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ListEntitiesResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2130,6 +2130,21 @@ func (c *ClientWithResponses) GetVersionInfoWithResponse(ctx context.Context, re
 	return ParseGetVersionInfoResponse(rsp)
 }
 
+// ListEntitiesWithResponse List all known entities within backend
+//
+// Get list of known entities within given backend.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /{backend}/_entities/ (the `ListEntities` operationId).
+func (c *ClientWithResponses) ListEntitiesWithResponse(ctx context.Context, backend Backend, reqEditors ...RequestEditorFn) (*ListEntitiesResponse, error) {
+	rsp, err := c.ListEntities(ctx, backend, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListEntitiesResponse(rsp)
+}
+
 // QueryNamedWithResponse Execute named query and return the result set
 //
 // Run previously-crafted query on the server and return results.
@@ -2145,21 +2160,6 @@ func (c *ClientWithResponses) QueryNamedWithResponse(ctx context.Context, backen
 		return nil, err
 	}
 	return ParseQueryNamedResponse(rsp)
-}
-
-// ListEntitiesWithResponse List all known entities within backend
-//
-// Get list of known entities within given backend.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /{backend}/entities (the `ListEntities` operationId).
-func (c *ClientWithResponses) ListEntitiesWithResponse(ctx context.Context, backend Backend, reqEditors ...RequestEditorFn) (*ListEntitiesResponse, error) {
-	rsp, err := c.ListEntities(ctx, backend, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListEntitiesResponse(rsp)
 }
 
 // ListItemsWithResponse List entity items
@@ -2382,6 +2382,32 @@ func ParseGetVersionInfoResponse(rsp *http.Response) (*GetVersionInfoResponse, e
 	return response, nil
 }
 
+// ParseListEntitiesResponse parses an HTTP response from a ListEntitiesWithResponse call
+func ParseListEntitiesResponse(rsp *http.Response) (*ListEntitiesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListEntitiesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest NameList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseQueryNamedResponse parses an HTTP response from a QueryNamedWithResponse call
 func ParseQueryNamedResponse(rsp *http.Response) (*QueryNamedResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -2409,32 +2435,6 @@ func ParseQueryNamedResponse(rsp *http.Response) (*QueryNamedResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListEntitiesResponse parses an HTTP response from a ListEntitiesWithResponse call
-func ParseListEntitiesResponse(rsp *http.Response) (*ListEntitiesResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListEntitiesResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest NameList
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
 
 	}
 
@@ -2666,12 +2666,12 @@ type ServerInterface interface {
 	// GetVersionInfo Get version info
 	// (GET /version)
 	GetVersionInfo(w http.ResponseWriter, r *http.Request)
+	// ListEntities List all known entities within backend
+	// (GET /{backend}/_entities/)
+	ListEntities(w http.ResponseWriter, r *http.Request, backend Backend)
 	// QueryNamed Execute named query and return the result set
 	// (GET /{backend}/_query/{name})
 	QueryNamed(w http.ResponseWriter, r *http.Request, backend Backend, name string, params QueryNamedParams)
-	// ListEntities List all known entities within backend
-	// (GET /{backend}/entities)
-	ListEntities(w http.ResponseWriter, r *http.Request, backend Backend)
 	// ListItems List entity items
 	// (GET /{backend}/{entity})
 	ListItems(w http.ResponseWriter, r *http.Request, backend Backend, entity Entity, params ListItemsParams)
@@ -2726,6 +2726,32 @@ func (siw *ServerInterfaceWrapper) GetVersionInfo(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetVersionInfo(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListEntities operation middleware
+func (siw *ServerInterfaceWrapper) ListEntities(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "backend" -------------
+	var backend Backend
+
+	err = runtime.BindStyledParameterWithOptions("simple", "backend", mux.Vars(r)["backend"], &backend, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "backend", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListEntities(w, r, backend)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2803,32 +2829,6 @@ func (siw *ServerInterfaceWrapper) QueryNamed(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.QueryNamed(w, r, backend, name, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListEntities operation middleware
-func (siw *ServerInterfaceWrapper) ListEntities(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "backend" -------------
-	var backend Backend
-
-	err = runtime.BindStyledParameterWithOptions("simple", "backend", mux.Vars(r)["backend"], &backend, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "backend", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListEntities(w, r, backend)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3322,6 +3322,8 @@ func HandlerWithOptions(si ServerInterface, options GorillaServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	r.HandleFunc(options.BaseURL+"/{backend}/_entities/", wrapper.ListEntities).Methods(http.MethodGet)
+
 	r.HandleFunc(options.BaseURL+"/{backend}/_query/{name}", wrapper.QueryNamed).Methods(http.MethodGet)
 
 	r.HandleFunc(options.BaseURL+"/{backend}/{entity}", wrapper.ListItems).Methods(http.MethodGet)
@@ -3340,8 +3342,6 @@ func HandlerWithOptions(si ServerInterface, options GorillaServerOptions) http.H
 
 	r.HandleFunc(options.BaseURL+"/{backend}/{entity}/mutate", wrapper.Mutate).Methods(http.MethodPost)
 
-	r.HandleFunc(options.BaseURL+"/{backend}/entities", wrapper.ListEntities).Methods(http.MethodGet)
-
 	r.HandleFunc(options.BaseURL+"/backends", wrapper.ListBackends).Methods(http.MethodGet)
 
 	r.HandleFunc(options.BaseURL+"/version", wrapper.GetVersionInfo).Methods(http.MethodGet)
@@ -3354,77 +3354,76 @@ func HandlerWithOptions(si ServerInterface, options GorillaServerOptions) http.H
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,
