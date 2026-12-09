@@ -42,6 +42,7 @@ Setup
     MySQL.Run client        ${MYSQL_CNF_FILE}     ${DDL_DROP}     drop
     MySQL.Run client        ${MYSQL_CNF_FILE}     ${DDL_CREATE}     create
     Builtin.Sleep           1s
+    Db2rest.Wait For Server
 
 Teardown
     [Documentation]         Tear down this suite
@@ -55,7 +56,7 @@ Teardown
 Check server version
     [Documentation]         Check server version
     Builtin.Log             Checking server version
-    ${version}              Builtin.Wait Until Keyword Succeeds     10   1 sec   db2rest.Get Server Version
+    ${version}              db2rest.Get Server Version
     Builtin.Log             ${version}
 
 Verify backend exists
@@ -98,7 +99,6 @@ Create item with invalid foreign key ref should fail
     [Documentation]         Attempt to create item with invalid reference to other table should fail
     &{emp}                  Builtin.Create Dictionary   employee_id=999    name=prop1  val=XYZ
     ${item}                 Db2rest.Create Item And Expect Status     ${MYSQL_DB}     employee_property    ${emp}    409
-
 
 Delete item with existing foreign key reference should fail
     [Documentation]         Attempt to delete item with incoming reference from other table should fail

@@ -25,13 +25,15 @@ Init Session
     [Documentation]     Create requests session
     ${headers}          Create Dictionary   Accept=application/json     Content-Type=application/json
     ${session}          RequestsLibrary.Create Session   client     http://127.0.0.1:22001/api/v1   headers=${headers}
+    ${raw_session}      RequestsLibrary.Create Session   raw        http://127.0.0.1:22001
     RETURN              ${session}
 
 Wait For Server
     [Documentation]     Check server version. This waits until server is available for 10 seconds at most
     Builtin.Log         Checking server version
-    ${version}          Builtin.Wait Until Keyword Succeeds     10   1 sec   db2rest.Get Server Version
-    Builtin.Log         ${version}
+    ${text}             Builtin.Wait Until Keyword Succeeds     10   1 sec   db2rest.Get Server Health
+    Builtin.Log         ${text}
+
 
 Make DSN
     [Documentation]     Builds a DSN from args
@@ -45,7 +47,9 @@ Create Config
     ${logging}          Builtin.Create Dictionary   level=debug
     ${backendObj}       Builtin.Create Dictionary   create=${True}  read=${True}  update=${True}  delete=${True}  dsn=${dsn}
     ${backends}         Builtin.Create Dictionary   ${backend}=${backendObj}
-    ${result}           Builtin.Create Dictionary   logging=${logging}      backends=${backends}
+    ${telemetry}        Builtin.Create Dictionary   enabled=${True}     path=/metrics
+    ${server}           Builtin.Create Dictionary   telemetry=${telemetry}
+    ${result}           Builtin.Create Dictionary   logging=${logging}      backends=${backends}    server=${server}
     RETURN              ${result}
 
 Write To Yaml
@@ -86,6 +90,14 @@ Get Server Version
     ${response}         REST Get        /version
     RequestsLibrary.Status Should Be    200    ${response}
     RETURN              ${response.json()}
+
+Get Server Health
+    [Documentation]     Retrieve server health
+    ${response}         RequestsLibrary.Get On Session    alias=raw    url=/health
+    RequestsLibrary.Status Should Be    200    ${response}
+    ${text}             String.Strip String     ${response.text}
+    Builtin.Should be equal      ${text}   OK
+    RETURN              ${response.text}
 
 Run Server
     [Documentation]         Run server
