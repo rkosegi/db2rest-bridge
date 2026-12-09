@@ -117,10 +117,11 @@ Run CLI
     IF  ${needConfig}
         ${args}     Builtin.Catenate    --config ${APP_CONFIG}      ${args}
     END
-    ${result}           Process.Run Process     ./dist/db2rest ${args}
+    ${result}           Process.Run Process     ./dist/db2rest-cov ${args}
     ...                 cwd=.    alias=${id}   shell=True
     ...                 stdout=.cache/systemtests/${SUITE_ID}-${id}.log
     ...                 stderr=.cache/systemtests/${SUITE_ID}-${id}.err
+    ...                 env:GOCOVERDIR=.cache/cov/it
     ${stdout}           OperatingSystem.Get File    .cache/systemtests/${SUITE_ID}-${id}.log
     Builtin.Log         ${stdout}
     ${stderr}           OperatingSystem.Get File    .cache/systemtests/${SUITE_ID}-${id}.err
