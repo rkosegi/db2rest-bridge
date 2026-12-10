@@ -29,6 +29,7 @@ Write Config
     ...    user=${user}
     ...    protocol=TCP
     ...    password=${password}
+    ...    ssl=false
 
     OperatingSystem.Create File     ${path}     ${content}
     Process.Run Process     chmod 0600 ${path}
@@ -37,10 +38,12 @@ Write Config
 Run client
     [Documentation]         Run a DDL file against database
     [Arguments]             ${config_file}      ${ddl_file}     ${alias}
-    ${cmd} =                Builtin.Catenate    mysql   --defaults-file=${config_file}  --verbose      --execute="SOURCE ${ddl_file};"  --ssl=false
+    ${cmd} =                Builtin.Catenate    mysql   --defaults-file=${config_file}  --verbose      --execute="SOURCE ${ddl_file};"
     Builtin.Log             About to invoke ${cmd}
     Process.Run Process     ${cmd}      shell=True    cwd=.    alias=mysql
     ...                     stdout=.cache/systemtests/mysql-${alias}.log
     ...                     stderr=.cache/systemtests/mysql-${alias}.err
     ${result}               Process.Get Process Result  mysql
+     Builtin.Log    ${result.stdout}
+     Builtin.Log    ${result.stderr}
     Builtin.Should Be Equal	${result.rc}    ${0}

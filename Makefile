@@ -86,9 +86,8 @@ gen: jsonschema-to-openapi
 	go generate pkg/api/api.go
 
 prepare:
-	python3 -m venv .venv
-	. .venv/bin/activate
-	pip install pre-commit robotframework==7.4.1 robotframework-jsonlibrary==0.5 robotframework-requests==0.9.7
+	python -m venv .venv
+	.venv/bin/python -m pip install pre-commit robotframework==7.4.1 robotframework-jsonlibrary==0.5 robotframework-requests==0.9.7
 
 clean:
 	rm -fr .cache/*
@@ -97,7 +96,7 @@ it:
 	rm -fr .cache/systemtests/*.log .cache/systemtests/*.err .cache/cov/it
 	mkdir -p .cache/cov/it
 	go build -cover -covermode=atomic  -coverpkg=./... -ldflags "$(LDFLAGS)" -o dist/db2rest-cov pkg/cli/main.go
-	python3 -m robot --outputdir .cache/systemtests systemtests/*-suite.robot
+	.venv/bin/python -m robot --outputdir .cache/systemtests systemtests/*-suite.robot
 
 run:
 	$(DOCKER) run -ti -p 22001:22001 -v $(PWD)/config.yaml:/config.yaml ghcr.io/rkosegi/db2rest-bridge:v$(VERSION) server --log-level debug --log-format json
