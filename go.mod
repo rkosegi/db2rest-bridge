@@ -19,7 +19,7 @@ go 1.27
 tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen
 
 require (
-	github.com/getkin/kin-openapi v0.153.1-0.20261206061440-f249f6c9f89d
+	github.com/getkin/kin-openapi v0.154.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/google/go-cmp v0.7.0
 	github.com/gorilla/handlers v1.5.2
