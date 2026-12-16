@@ -15,6 +15,9 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/oapi-codegen/oapi-codegen/HEAD/configuration-schema.json
 package: api
 output: gen.go
+allow-remote-refs-from:
+  - https://raw.githubusercontent.com/rkosegi/go-http-commons/refs/heads/main/schemas/server.config.json
+  - https://github.com/rkosegi/go-http-commons/releases/download/v0.0.4/api.types-spec.yaml
 generate:
   models: true
   client: true
