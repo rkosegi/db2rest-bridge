@@ -18,9 +18,10 @@
           "type": "boolean"
         },
         "driver": {
-          "description": "Type of driver to use",
+          "description": "Type of driver to use.\nmysql - MySQL/MariaDB server (default)\nsqlite - embedded SQLite database, `dsn` is path to database file (or `:memory:`)",
           "enum": [
-            "mysql"
+            "mysql",
+            "sqlite"
           ],
           "type": "string"
         },
