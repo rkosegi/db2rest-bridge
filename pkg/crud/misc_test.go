@@ -34,11 +34,15 @@ var (
 
 func TestUpdateQuery(t *testing.T) {
 	t.Run("by single id", func(t *testing.T) {
-		sql, vals := makeUpdateByIdQuery(testEnt, "ent_id", testBody)
+		sql, vals := makeUpdateByIdQuery(mysqlDialect, testEnt, "ent_id", testBody)
 		assert.Equal(t, "UPDATE `myentity` SET `age` = ?, `name` = ? WHERE `ent_id` = ? LIMIT 1", sql)
 		assert.NotNil(t, vals)
 		assert.Equal(t, 30, vals[0])
 		assert.Equal(t, "my-name", vals[1])
+	})
+	t.Run("by single id (sqlite)", func(t *testing.T) {
+		sql, _ := makeUpdateByIdQuery(sqliteDialect, testEnt, "ent_id", testBody)
+		assert.Equal(t, "UPDATE `myentity` SET `age` = ?, `name` = ? WHERE `ent_id` = ?", sql)
 	})
 	t.Run("by filter", func(t *testing.T) {
 		sql, vals := makeUpdateByFilterQuery(testEnt, testBody, "age > 5")
@@ -62,8 +66,12 @@ func TestInsertOrReplaceQuery(t *testing.T) {
 
 func TestDeleteQuery(t *testing.T) {
 	t.Run("by id", func(t *testing.T) {
-		sql := makeDeleteByIdQuery(testEnt, testId)
+		sql := makeDeleteByIdQuery(mysqlDialect, testEnt, testId)
 		assert.Equal(t, "DELETE FROM `myentity` WHERE `id` = ? LIMIT 1", sql)
+	})
+	t.Run("by id (sqlite)", func(t *testing.T) {
+		sql := makeDeleteByIdQuery(sqliteDialect, testEnt, testId)
+		assert.Equal(t, "DELETE FROM `myentity` WHERE `id` = ?", sql)
 	})
 	t.Run("by multiple id", func(t *testing.T) {
 		sql := makeDeleteByMultiIdQuery(testEnt, testId, 3)

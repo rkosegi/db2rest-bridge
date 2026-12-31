@@ -27,7 +27,6 @@ import (
 	"strconv"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
 	"github.com/jellydator/ttlcache/v3"
 	"github.com/rkosegi/db2rest-bridge/pkg/api"
 	"github.com/rkosegi/db2rest-bridge/pkg/query"
@@ -42,6 +41,7 @@ var (
 
 type impl struct {
 	config  *api.BackendConfig
+	d       *dialect
 	l       *slog.Logger
 	mdCache *ttlcache.Cache[string, map[string]*sql.ColumnType]
 }
@@ -55,7 +55,7 @@ func WithLogger(l *slog.Logger) Opt {
 }
 
 func newImpl(be *api.BackendConfig, opts ...Opt) Interface {
-	i := &impl{config: be}
+	i := &impl{config: be, d: dialectFor(be.Driver)}
 	for _, opt := range append([]Opt{
 		WithLogger(slog.Default()),
 	}, opts...) {
@@ -237,7 +237,7 @@ func (be *impl) ListEntities(ctx context.Context) ([]string, error) {
 		err error
 		res []string
 	)
-	qry := "SHOW TABLES"
+	qry := be.d.listTablesQuery
 	be.l.Debug("SQL", "query", qry)
 	rows, err := be.config.DB().QueryContext(ctx, qry)
 	if err != nil {
@@ -275,7 +275,7 @@ func (be *impl) Delete(ctx context.Context, entity, id string) (err error) {
 	if !*be.config.Delete {
 		return errDeleteNotAllowed
 	}
-	qry := makeDeleteByIdQuery(entity, be.config.IdColumn(entity))
+	qry := makeDeleteByIdQuery(be.d, entity, be.config.IdColumn(entity))
 	be.l.Debug("SQL", "query", qry)
 	_, err = be.config.DB().ExecContext(ctx, qry, id)
 	return err
@@ -289,7 +289,7 @@ func (be *impl) Update(ctx context.Context, entity, id string, body api.UntypedD
 	if md != nil {
 		body = remapBody(md, body)
 	}
-	qry, values := makeUpdateByIdQuery(entity, be.config.IdColumn(entity), body)
+	qry, values := makeUpdateByIdQuery(be.d, entity, be.config.IdColumn(entity), body)
 	values = append(values, id)
 	be.l.Debug("SQL", "query", qry)
 	if _, err := be.config.DB().ExecContext(ctx, qry, values...); err != nil {
@@ -301,7 +301,8 @@ func (be *impl) Update(ctx context.Context, entity, id string, body api.UntypedD
 func remapValue(v any, ct *sql.ColumnType) any {
 	switch v := v.(type) {
 	case string:
-		if ct.DatabaseTypeName() == "DATETIME" || ct.DatabaseTypeName() == "TIMESTAMP" || ct.DatabaseTypeName() == "DATE" {
+		tn := baseTypeName(ct)
+		if tn == "DATETIME" || tn == "TIMESTAMP" || tn == "DATE" {
 			for _, layout := range dateTimeLayouts {
 				t, err := time.Parse(layout, v)
 				if err == nil {
@@ -310,7 +311,7 @@ func remapValue(v any, ct *sql.ColumnType) any {
 			}
 			return v
 		}
-		if ct.DatabaseTypeName() == "BLOB" {
+		if tn == "BLOB" {
 			bytes, err := base64.StdEncoding.DecodeString(v)
 			if err != nil {
 				return v
@@ -390,19 +391,32 @@ func (be *impl) MultiUpdate(ctx context.Context, entity string, objs []api.Untyp
 	if !*be.config.Update {
 		return errUpdateNotAllowed
 	}
+	idCol := be.config.IdColumn(entity)
+	// validate all objects upfront, so that no transaction is started for invalid input.
+	// ID is passed to driver as-is (it can be number or string, depending on column type and JSON payload).
+	ids := make([]any, len(objs))
+	for i, obj := range objs {
+		if id, ok := obj[idCol]; ok && id != nil {
+			ids[i] = id
+		} else {
+			return types.NewErrorWithStatus(fmt.Sprintf("object at index %d is missing ID column '%s'", i, idCol),
+				http.StatusBadRequest)
+		}
+	}
+	// metadata must be obtained before transaction is started: loading it on cache miss needs another connection,
+	// which would deadlock when connection pool is limited to single connection (e.g. in-memory SQLite).
+	md := be.mdCache.Get(entity)
 	tx, err = be.config.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
 
-	for _, obj := range objs {
-		idCol := be.config.IdColumn(entity)
-		id := obj[idCol].(string)
-		md := be.mdCache.Get(entity)
+	for i, obj := range objs {
+		id := ids[i]
 		if md != nil {
 			obj = remapBody(md, obj)
 		}
-		qry, values := makeUpdateByIdQuery(entity, idCol, obj)
+		qry, values := makeUpdateByIdQuery(be.d, entity, idCol, obj)
 		values = append(values, id)
 		be.l.Debug("SQL", "query", qry)
 		if _, err = tx.ExecContext(ctx, qry, values...); err != nil {
@@ -436,12 +450,13 @@ func (be *impl) MultiCreate(ctx context.Context, entity string, replace bool, ob
 		return errCreateNotAllowed
 	}
 
+	// see MultiUpdate for why metadata is obtained prior to starting transaction
+	md := be.mdCache.Get(entity)
 	tx, err = be.config.DB().BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
 	for _, obj := range objs {
-		md := be.mdCache.Get(entity)
 		if md != nil {
 			obj = remapBody(md, obj)
 		}

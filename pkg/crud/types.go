@@ -27,6 +27,7 @@ import (
 	"github.com/rkosegi/db2rest-bridge/pkg/api"
 	"github.com/rkosegi/db2rest-bridge/pkg/query"
 	"github.com/rkosegi/db2rest-bridge/pkg/types"
+	_ "modernc.org/sqlite"
 )
 
 const notAllowedSuffix = " op is not allowed by configuration"

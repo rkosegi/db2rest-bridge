@@ -38,6 +38,8 @@ import (
 	"github.com/rkosegi/go-http-commons/middlewares"
 	"github.com/rkosegi/go-http-commons/openapi"
 	"github.com/rkosegi/go-http-commons/output"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -49,6 +51,17 @@ var (
 		// foreign key constraints
 		1451: http.StatusConflict,
 		1452: http.StatusConflict,
+	}
+	sqliteError2status = map[int]int{
+		// attempt to create record with a key that is already taken
+		sqlite3.SQLITE_CONSTRAINT_UNIQUE:     http.StatusConflict,
+		sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY: http.StatusConflict,
+		// column is NOT NULL and no value was provided
+		sqlite3.SQLITE_CONSTRAINT_NOTNULL: http.StatusBadRequest,
+		// CHECK constraint violated
+		sqlite3.SQLITE_CONSTRAINT_CHECK: http.StatusBadRequest,
+		// foreign key constraints
+		sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY: http.StatusConflict,
 	}
 	httpDuration = promauto.NewSummaryVec(prometheus.SummaryOpts{
 		Namespace: "db2rest",
@@ -76,6 +89,16 @@ var (
 				}
 				w.WriteHeader(status)
 				_, _ = w.Write([]byte(me.Message))
+				return true
+			}
+			if se, ok := errors.AsType[*sqlite.Error](err); ok {
+				status := http.StatusInternalServerError
+				// map (extended) sqlite error code to http status code
+				if x, ok := sqliteError2status[se.Code()]; ok {
+					status = x
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(se.Error()))
 				return true
 			}
 			if be, ok := errors.AsType[*types.ErrorWithStatus](err); ok {

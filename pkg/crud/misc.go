@@ -29,8 +29,18 @@ const (
 	sqlWhereFragment = "WHERE "
 )
 
+// baseTypeName normalizes database type name, so it can be compared regardless of driver.
+// MySQL driver reports bare names ("VARCHAR"), while SQLite reports type as it was declared ("varchar(32)").
+func baseTypeName(ct *sql.ColumnType) string {
+	name := ct.DatabaseTypeName()
+	if i := strings.IndexByte(name, '('); i >= 0 {
+		name = name[:i]
+	}
+	return strings.ToUpper(strings.TrimSpace(name))
+}
+
 func mapValue(ct *sql.ColumnType, val any) any {
-	switch ct.DatabaseTypeName() {
+	switch baseTypeName(ct) {
 	case "DATETIME", "TIMESTAMP":
 		x := &sql.NullTime{}
 		if err := x.Scan(val); err == nil {
@@ -122,9 +132,9 @@ func makeInsertOrReplaceQuery(verb, entity string, body api.UntypedDto) (string,
 	return sb.String(), values
 }
 
-func makeUpdateByIdQuery(entity, idColumn string, body api.UntypedDto) (string, []any) {
+func makeUpdateByIdQuery(d *dialect, entity, idColumn string, body api.UntypedDto) (string, []any) {
 	sb, values := makeUpdateQuery(entity, body)
-	sb.WriteString(makeByIdFilter(idColumn))
+	sb.WriteString(makeByIdFilter(idColumn, d.mutationLimit))
 	return sb.String(), values
 }
 
@@ -170,10 +180,11 @@ func makeDeleteQueryPrefix(entity string) string {
 }
 
 // makeDeleteByIdQuery generates `DELETE FROM <entity> WHERE <id> = ? LIMIT 1` query
-func makeDeleteByIdQuery(entity, idColumn string) string {
+// (LIMIT is omitted when dialect does not support it)
+func makeDeleteByIdQuery(d *dialect, entity, idColumn string) string {
 	sb := strings.Builder{}
 	sb.WriteString(makeDeleteQueryPrefix(entity))
-	sb.WriteString(makeByIdFilter(idColumn))
+	sb.WriteString(makeByIdFilter(idColumn, d.mutationLimit))
 	return sb.String()
 }
 
@@ -200,18 +211,20 @@ func makeSelectById(entity, idColumn string) string {
 	sb.WriteString("SELECT * FROM `")
 	sb.WriteString(entity)
 	sb.WriteString("` ")
-	sb.WriteString(makeByIdFilter(idColumn))
+	sb.WriteString(makeByIdFilter(idColumn, true))
 	return sb.String()
 }
 
-func makeByIdFilter(idColumn string) string {
+func makeByIdFilter(idColumn string, limit bool) string {
 	sb := strings.Builder{}
 	sb.WriteString(sqlWhereFragment)
 	sb.WriteRune('`')
 	sb.WriteString(idColumn)
 	sb.WriteRune('`')
 	sb.WriteString(" = ?")
-	sb.WriteString(" LIMIT 1")
+	if limit {
+		sb.WriteString(" LIMIT 1")
+	}
 	return sb.String()
 }
 

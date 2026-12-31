@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	ccfg "github.com/rkosegi/go-http-commons/config"
 )
@@ -71,6 +72,10 @@ func (be *BackendConfig) Open(ctx context.Context) error {
 	}
 	if be.MaxOpenConnections != nil {
 		db.SetMaxOpenConns(*be.MaxOpenConnections)
+	} else if be.isSqliteInMemory() {
+		// every connection to in-memory SQLite database gets its own, private database,
+		// so pool must not grow beyond single connection, otherwise data would be scattered across them.
+		db.SetMaxOpenConns(1)
 	}
 	if be.MaxIdleConnections != nil {
 		db.SetMaxIdleConns(*be.MaxIdleConnections)
@@ -90,6 +95,11 @@ func (be *BackendConfig) Open(ctx context.Context) error {
 	}
 	be.Db = db
 	return nil
+}
+
+func (be *BackendConfig) isSqliteInMemory() bool {
+	return be.Driver != nil && *be.Driver == Sqlite &&
+		(be.Dsn == "" || strings.Contains(be.Dsn, ":memory:") || strings.Contains(be.Dsn, "mode=memory"))
 }
 
 func (be *BackendConfig) Close() error {
@@ -147,6 +157,9 @@ func (c *Config) CheckAndNormalize() error {
 		}
 		if v.Driver == nil {
 			v.Driver = &DefaultDbDriver
+		}
+		if *v.Driver != Mysql && *v.Driver != Sqlite {
+			return fmt.Errorf("unsupported driver '%s' for backend %s", *v.Driver, k)
 		}
 		if v.IdMap == nil {
 			v.IdMap = &emptyIdMap

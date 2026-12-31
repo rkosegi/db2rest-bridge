@@ -484,9 +484,13 @@ components:
           description: Flag to enable delete operations. When omitted, then false (disabled) is assumed
         driver:
           type: string
-          description: Type of driver to use
+          description: |-
+            Type of driver to use.
+            mysql - MySQL/MariaDB server (default)
+            sqlite - embedded SQLite database, `dsn` is path to database file (or `:memory:`)
           enum:
             - mysql
+            - sqlite
         dsn:
           type: string
           description: |-

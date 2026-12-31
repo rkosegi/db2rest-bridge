@@ -53,5 +53,27 @@ func TestNormalizeConfig(t *testing.T) {
 		assert.NoError(t, c.CheckAndNormalize())
 		assert.Equal(t, 1, c.Backends["A"].ApplyPageSizeLimit("x", 1))
 	})
+	t.Run("default driver", func(t *testing.T) {
+		c = &Config{Backends: Backends{"A": {}}}
+		assert.NoError(t, c.CheckAndNormalize())
+		assert.Equal(t, Mysql, *c.Backends["A"].Driver)
+	})
+	t.Run("unsupported driver", func(t *testing.T) {
+		c = &Config{Backends: Backends{"A": {Driver: new(BackendConfigDriver("oracle"))}}}
+		assert.Error(t, c.CheckAndNormalize())
+	})
+}
 
+func TestIsSqliteInMemory(t *testing.T) {
+	for dsn, exp := range map[string]bool{
+		":memory:":                               true,
+		"":                                       true,
+		"file::memory:?cache=shared":             true,
+		"file:test.db?mode=memory":               true,
+		"/var/lib/db2rest/data.db":               false,
+		"file:data.db?_pragma=journal_mode(WAL)": false,
+	} {
+		assert.Equal(t, exp, (&BackendConfig{Driver: new(Sqlite), Dsn: dsn}).isSqliteInMemory(), dsn)
+	}
+	assert.False(t, (&BackendConfig{Driver: new(Mysql), Dsn: ""}).isSqliteInMemory())
 }
