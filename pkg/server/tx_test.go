@@ -38,6 +38,7 @@ var geoSchema = []string{
 		"name VARCHAR(200) NOT NULL)",
 	"INSERT INTO country (id, name) VALUES (1, 'Slovakia'), (2, 'Czechia')",
 	"INSERT INTO city (country_id, name) VALUES (1, 'Bratislava'), (1, 'Kosice'), (2, 'Praha')",
+	"CREATE TABLE file (id VARCHAR(200) PRIMARY KEY, filename VARCHAR(200) NOT NULL)",
 }
 
 func simpleFilter(name, op string, val any) *api.UntypedDto {
@@ -102,7 +103,7 @@ func newTestServer(t *testing.T) http.Handler {
 			_ = be.Close()
 		}
 	})
-	return api.HandlerWithOptions(rs, api.GorillaServerOptions{BaseURL: "/api/v1"})
+	return api.HandlerWithOptions(rs, api.GorillaServerOptions{BaseURL: "/api/v1", BaseRouter: newRouter()})
 }
 
 func call(t *testing.T, h http.Handler, method, path string, body any) (int, string) {

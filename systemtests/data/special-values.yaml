@@ -1,0 +1,30 @@
+# Copyright 2026 Richard Kosegi
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Values that have special meaning in URL (path or query string), in shell, or in SQL.
+# Each of them is used both as ID and as value of "filename" property, and must survive round-trip unchanged.
+# Kept in YAML, so that Robot Framework escaping (\, $, %, ...) does not interfere.
+- /tmp/file.txt
+- dir/sub dir/file.txt
+- ../etc/passwd
+- a b+c
+- x?y#z&w=1
+- 50%
+- 100%2F%20
+- 'C:\dir\file'
+- a;b,c
+- it's "quoted"
+- ščťž €
+- under_score%
+- $HOME `id`

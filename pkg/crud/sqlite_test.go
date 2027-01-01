@@ -193,3 +193,19 @@ func TestSqliteCrud(t *testing.T) {
 	require.Equal(t, 1, *res.TotalCount)
 	assert.Equal(t, "alice", (*res.Data)[0]["name"])
 }
+
+func TestCreateWithNaturalKeyReturnsCreatedItem(t *testing.T) {
+	c := newSqliteBackend(t)
+	ctx := context.Background()
+	// pet_id is not auto-increment key, LastInsertId would return SQLite rowid instead
+	for _, id := range []string{"/tmp/file.txt", "42"} {
+		res, err := c.Create(ctx, "pet", api.UntypedDto{"pet_id": id, "kind": "dog"})
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		assert.Equal(t, id, res["pet_id"])
+	}
+	// auto-increment key still works when ID is not provided
+	res, err := c.Create(ctx, "person", api.UntypedDto{"name": "zoe"})
+	require.NoError(t, err)
+	assert.Equal(t, "zoe", res["name"])
+}

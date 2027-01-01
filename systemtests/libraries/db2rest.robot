@@ -128,11 +128,32 @@ Run CLI
     Builtin.Log         ${stderr}
     RETURN              ${result}
 
+Run CLI With Arguments
+    [Documentation]     Run a CLI client command with given arguments and return its standard output.
+    ...    Process is started without shell, so arguments are passed verbatim, regardless of characters they contain.
+    [Arguments]         ${id}    @{args}    ${rc}=0
+    ${result}           Process.Run Process     ./dist/db2rest-cov    client    --config    ${APP_CONFIG}    @{args}
+    ...                 cwd=.    alias=${id}
+    ...                 stdout=.cache/systemtests/${SUITE_ID}-${id}.log
+    ...                 stderr=.cache/systemtests/${SUITE_ID}-${id}.err
+    ...                 env:GOCOVERDIR=.cache/cov/it
+    Builtin.Log         ${result.stdout}
+    Builtin.Log         ${result.stderr}
+    Builtin.Should Be Equal    ${result.rc}    ${rc}    type=int
+    RETURN              ${result.stdout}
+
 Run CLI And Expect Success
     [Documentation]     Run a CLI and expect exit code to be 0
     [Arguments]         ${id}   ${args}
     ${result}           Run CLI     ${id}   ${args}
     Builtin.Should Be Equal    ${result.rc}    0    type=int
+
+Item URI
+    [Documentation]     Builds URI of single item. ID is URL-encoded as single path segment,
+    ...    so it can contain any character, including '/'.
+    [Arguments]         ${backend}    ${entity}    ${id}
+    ${encoded}          Builtin.Evaluate    urllib.parse.quote(str($id), safe='')    modules=urllib.parse
+    RETURN              /${backend}/${entity}/${encoded}
 
 Create Item
     [Documentation]     Create single item in backend
@@ -188,9 +209,9 @@ List Items With Predicate
     &{filter}           Builtin.Create Dictionary   name=${key}     val=${value}    op=${op}
     &{filter}           Builtin.Create Dictionary   simple=${filter}
     ${filterStr}        Convert Json To String    ${filter}
-    ${uri}              String.Format String    /{}/{}?page-offset={}&page-size={}&filter={}    ${backend}  ${entity}
-    ...    ${offset}    ${size}    ${filterStr}
-    ${response}         REST Get    ${uri}
+    ${uri}              String.Format String    /{}/{}    ${backend}  ${entity}
+    &{params}           Builtin.Create Dictionary    page-offset=${offset}    page-size=${size}    filter=${filterStr}
+    ${response}         REST Get    ${uri}    ${params}
     RequestsLibrary.Status Should Be    200    ${response}
     RETURN              ${response.json()}
 
@@ -235,7 +256,7 @@ List Entities
 Get Item By Id
     [Documentation]     Retrieves item by ID
     [Arguments]         ${backend}    ${entity}    ${id}
-    ${uri}              String.Format String    /{}/{}/{}    ${backend}  ${entity}    ${id}
+    ${uri}              Item URI    ${backend}  ${entity}    ${id}
     ${response}         REST Get    ${uri}
     RequestsLibrary.Status Should Be    200    ${response}
     RETURN              ${response.json()}
@@ -243,7 +264,7 @@ Get Item By Id
 Exist Item By Id
     [Documentation]     Check if item exists by ID
     [Arguments]         ${backend}    ${entity}    ${id}
-    ${uri}              String.Format String    /{}/{}/{}    ${backend}  ${entity}    ${id}
+    ${uri}              Item URI    ${backend}  ${entity}    ${id}
     ${response}         REST Head    ${uri}
     RequestsLibrary.Status Should Be    204    ${response}
     RETURN              ${response}
@@ -251,7 +272,7 @@ Exist Item By Id
 Update Item By Id
     [Documentation]     Update item by ID
     [Arguments]         ${backend}    ${entity}    ${id}    ${body}
-    ${uri}              String.Format String    /{}/{}/{}    ${backend}  ${entity}    ${id}
+    ${uri}              Item URI    ${backend}  ${entity}    ${id}
     ${response}         REST Put    ${uri}    ${body}
     RequestsLibrary.Status Should Be    202    ${response}
     RETURN              ${response.json()}
@@ -265,15 +286,16 @@ Delete Item By Id
 Delete Item And Expect Status
     [Documentation]     Delete item by ID and expect status
     [Arguments]         ${backend}    ${entity}    ${id}    ${status}
-    ${uri}              String.Format String    /{}/{}/{}    ${backend}  ${entity}    ${id}
+    ${uri}              Item URI    ${backend}  ${entity}    ${id}
     ${response}         REST Delete    ${uri}
     RequestsLibrary.Status Should Be    ${status}    ${response}
     RETURN              ${response}
 
 REST Get
-    [Documentation]     Make a GET call and return response as a dictionary
-    [Arguments]         ${uri}
-    ${result}           RequestsLibrary.Get On Session    alias=client    url=${uri}
+    [Documentation]     Make a GET call and return response as a dictionary.
+    ...    Query parameters are URL-encoded by library.
+    [Arguments]         ${uri}    ${params}=${None}
+    ${result}           RequestsLibrary.Get On Session    alias=client    url=${uri}    params=${params}
     RETURN              ${result}
 
 REST Head

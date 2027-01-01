@@ -121,6 +121,24 @@ err = tx.Execute(ctx, api.TransactionTemplate{
 })
 ```
 
+## CLI client
+
+CLI client uses `client_profiles` from configuration file (`active_client_profile`, or one given by `--profile`).
+Results are printed as JSON.
+
+```shell
+db2rest client --config config.yaml backends
+db2rest client --config config.yaml get --backend demo --entity file /tmp/file.txt
+db2rest client --config config.yaml list --backend demo --entity file \
+    --filter '{"simple":{"name":"filename","op":"=","val":"/tmp/file.txt"}}'
+```
+
+## Special characters
+
+IDs and filter values may contain any characters, including those reserved in URL.
+Clients must URL-encode them, e.g. entity with ID `/tmp/file.txt` is available at `/api/v1/demo/file/%2Ftmp%2Ffile.txt`.
+Go client and CLI client do that automatically.
+
 ## Security
 
 Security is hard, so I won't even pretend :innocent:.
