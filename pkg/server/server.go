@@ -28,7 +28,6 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/gorilla/handlers"
-	"github.com/gorilla/mux"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -150,7 +149,7 @@ func (rs *restServer) Run(ctx context.Context) (err error) {
 		handlers.AllowedHeaders([]string{"Content-Type"}),
 	)
 
-	r := mux.NewRouter()
+	r := newRouter()
 	r.HandleFunc("/spec/openapi.v1.json", openapi.SpecHandler(api.PathToRawSpec))
 	r.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("OK\n"))

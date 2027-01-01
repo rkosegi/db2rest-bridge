@@ -398,7 +398,11 @@ func (be *impl) Create(ctx context.Context, entity string, body api.UntypedDto) 
 	if res, err = be.q(ctx).ExecContext(ctx, qry, values...); err != nil {
 		return nil, err
 	}
-	// TODO: this could be configurable. There are scenarios where you don't use auto increment
+	// ID provided by caller (natural key, such as file path) takes precedence.
+	// LastInsertId is meaningful for auto-increment keys only (MySQL returns 0 otherwise, SQLite returns rowid).
+	if v, ok := body[be.config.IdColumn(entity)]; ok && v != nil {
+		return be.fetchOneItem(ctx, entity, fmt.Sprintf("%v", v), true)
+	}
 	if id, err = res.LastInsertId(); err != nil {
 		return nil, types.WrapError("failed to retrieve last insert ID", err)
 	}
