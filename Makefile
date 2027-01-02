@@ -15,7 +15,7 @@
 REGISTRY    	?= ghcr.io/rkosegi
 DOCKER      	?= docker
 IMAGE_NAME  	:= $(REGISTRY)/db2rest-bridge
-VERSION 		:= $(shell cat VERSION)
+VERSION 		:= $(shell git describe --tags --abbrev=0 | tr -d "v")
 VER_PARTS   	:= $(subst ., ,$(VERSION))
 VER_MAJOR		:= $(word 1,$(VER_PARTS))
 VER_MINOR   	:= $(word 2,$(VER_PARTS))
@@ -28,14 +28,14 @@ PKG         	:= github.com/prometheus/common
 ARCH        	?= $(shell go env GOARCH)
 OS          	?= $(shell uname -s | tr A-Z a-z)
 LDFLAGS			= -s -w
-LDFLAGS			+= -X ${PKG}/version.Version=v${VERSION}
+LDFLAGS			+= -X ${PKG}/version.Version=${VERSION}
 LDFLAGS			+= -X ${PKG}/version.Revision=${GIT_COMMIT}
 LDFLAGS			+= -X ${PKG}/version.Branch=${BRANCH}
 LDFLAGS			+= -X ${PKG}/version.BuildUser=$(shell id -u -n)@$(shell hostname)
 LDFLAGS			+= -X ${PKG}/version.BuildDate=${BUILD_DATE}
 
 .DEFAULT_GOAL := build-local
-.PHONY: it
+.PHONY: it build build-local
 
 update-go-deps:
 	@for m in $$(go list -mod=readonly -m -f '{{ if and (not .Indirect) (not .Main)}}{{.Path}}{{end}}' all); do \
@@ -43,14 +43,8 @@ update-go-deps:
 	done
 	@go mod tidy
 
-build-docker:
-	docker build -t "$(IMAGE_NAME):v$(VERSION)" \
-		--build-arg VERSION=$(VERSION) \
-		--build-arg GIT_COMMIT=$(GIT_COMMIT) \
-		--build-arg BUILD_DATE=$(BUILD_DATE) \
-		.
-push-docker:
-	docker push $(IMAGE_NAME):v$(VERSION)
+build:
+	goreleaser release --snapshot --clean
 
 build-local: gen
 	test -d dist || mkdir dist
@@ -99,21 +93,4 @@ it:
 	.venv/bin/python -m robot --outputdir .cache/systemtests systemtests/*-suite.robot
 
 run:
-	$(DOCKER) run -ti -p 22001:22001 -v $(PWD)/config.yaml:/config.yaml ghcr.io/rkosegi/db2rest-bridge:v$(VERSION) server --log-level debug --log-format json
-
-bump-patch-version:
-	@echo Current: $(VERSION)
-	@echo Next: $(VER_NEXT_PATCH)
-	@echo "$(VER_NEXT_PATCH)" > VERSION
-	git add -- VERSION
-	git commit -sm "Bump version to $(VER_NEXT_PATCH)"
-
-git-tag:
-	git tag -am "Release v$(VERSION)" v$(VERSION)
-
-git-push-tag:
-	git push --tags
-
-new-release:
-	$(MAKE) bump-patch-version
-	$(MAKE) git-tag
+	$(DOCKER) run -ti -p 22001:22001 -v $(PWD)/config.yaml:/config.yaml $(IMAGE_NAME):v$(VERSION)-$(ARCH) server --log-level debug --log-format json
