@@ -12,19 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-FROM golang:1.27 AS builder
-
-WORKDIR /build
-COPY . /build
-
-RUN go install github.com/mikefarah/yq/v4@latest
-RUN make build-local
-
 FROM cgr.dev/chainguard/static:latest
-ARG VERSION
-ARG BUILD_DATE
-ARG GIT_COMMIT
-COPY --from=builder /build/dist/db2rest /
+ARG TARGETPLATFORM
+COPY $TARGETPLATFORM/db2rest /db2rest
 
 LABEL org.opencontainers.image.url="https://github.com/rkosegi/db2rest-bridge" \
       org.opencontainers.image.documentation="https://github.com/rkosegi/db2rest-bridge/blob/main/README.md" \
@@ -32,10 +22,7 @@ LABEL org.opencontainers.image.url="https://github.com/rkosegi/db2rest-bridge" \
       org.opencontainers.image.title="Database to REST API bridge" \
       org.opencontainers.image.licenses="Apache2.0" \
       org.opencontainers.image.vendor="Richard Kosegi" \
-      org.opencontainers.image.description="REST bridge for database backend" \
-      org.opencontainers.image.created="${BUILD_DATE}" \
-      org.opencontainers.image.revision="${GIT_COMMIT}" \
-      org.opencontainers.image.version="${VERSION}"
+      org.opencontainers.image.description="REST bridge for database backend"
 
 USER 65532:65532
 
